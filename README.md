@@ -38,15 +38,18 @@ Then open a new shell.
 
 With `apt` on **Debian, Ubuntu** (amd64, arm64):
 - the package holds the engine and the man page;
-- a package cannot edit your rc file, so the last line is yours.
+- a package cannot edit your rc file, so the last lines are yours: they add the `init` line once and load it into
+  the open shell.
 
 Either the `.deb`:
 
 ```bash
-curl -fsSLO "https://github.com/ikko/cdc/releases/latest/download/cdc_$(dpkg --print-architecture).deb"
-sudo apt install "./cdc_$(dpkg --print-architecture).deb"
-echo 'eval "$(cdc-scan init bash)"' >>~/.bashrc
-# zsh: echo 'eval "$(cdc-scan init zsh)"' >>~/.zshrc
+f=$(mktemp --suffix=.deb) && chmod 644 "$f"   # in /tmp: apt's _apt user cannot read a private home
+curl -fsSLo "$f" "https://github.com/ikko/cdc/releases/latest/download/cdc_$(dpkg --print-architecture).deb"
+sudo apt install "$f"; rm -f "$f"
+grep -qsF 'cdc-scan init bash' ~/.bashrc || echo 'eval "$(cdc-scan init bash)"' >>~/.bashrc
+eval "$(cdc-scan init bash)"   # this shell too; new ones read ~/.bashrc
+# zsh: grep -qsF 'cdc-scan init zsh' ~/.zshrc || echo 'eval "$(cdc-scan init zsh)"' >>~/.zshrc; eval "$(cdc-scan init zsh)"
 ```
 
 or the signed apt repository, which `apt upgrade` then keeps current:
@@ -56,7 +59,9 @@ sudo install -d /etc/apt/keyrings
 sudo curl -fsSLo /etc/apt/keyrings/cdc.asc https://ikko.github.io/cdc/cdc.asc
 printf 'Types: deb\nURIs: https://ikko.github.io/cdc\nSuites: stable\nComponents: main\nSigned-By: /etc/apt/keyrings/cdc.asc\n' | sudo tee /etc/apt/sources.list.d/cdc.sources
 sudo apt update && sudo apt install cdc
-echo 'eval "$(cdc-scan init bash)"' >>~/.bashrc
+grep -qsF 'cdc-scan init bash' ~/.bashrc || echo 'eval "$(cdc-scan init bash)"' >>~/.bashrc
+eval "$(cdc-scan init bash)"   # this shell too; new ones read ~/.bashrc
+# zsh: grep -qsF 'cdc-scan init zsh' ~/.zshrc || echo 'eval "$(cdc-scan init zsh)"' >>~/.zshrc; eval "$(cdc-scan init zsh)"
 ```
 
 - The key's fingerprint: `C8A3 7DED E5B6 84FC 85EA 32D4 5946 7FD3 DB4B 699D`;

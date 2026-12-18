@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # The apt channel end to end, in Docker, nothing published: .deb files and a signed repository (throwaway ed25519
 # key) are built by a Debian 13 "publisher"; clean clients add it the documented way (deb822 + Signed-By), then:
-#   apt install -> the user's one-line setup works (bash; zsh on one client) -> the publisher adds a newer version
-#   -> apt upgrade takes it. A client pinned to another key must refuse the repository.
-# Clients: Debian 11 (glibc floor, gpgv), Debian 13 (apt 3 / sqv, the strict signature policy), Ubuntu 24.04.
+#   apt install -> the README's rc lines, pasted twice into a shell already open, give one rc line and a working cdc
+#   in that shell (bash; zsh on one client) -> the publisher adds a newer version -> apt upgrade takes it. A client
+#   pinned to another key must refuse the repository. Ubuntu 25.10 (0750 home) runs the README's .deb block as a
+#   sudo user: no "_apt" notice.
+# Clients: Debian 11 (glibc floor, gpgv), Debian 13 (apt 3 / sqv, the strict signature policy), Ubuntu 24.04, 25.10.
 #   bash tests/e2e/apt.sh      (first: bash packaging/build-release.sh)
 set -uo pipefail
 R=$(cd -- "$(dirname -- "$0")/../.." && pwd); V=$(cat "$R/VERSION"); V2="$V+up1"
@@ -15,7 +17,7 @@ docker build -q -t cdc-apt-pub - >/dev/null <<'EOF' || exit 1
 FROM debian:13-slim
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends apt-utils gnupg >/dev/null
 EOF
-for i in debian:11 debian:13 ubuntu:24.04; do docker pull -q "$i" >/dev/null || exit 1; done
+for i in debian:11 debian:13 ubuntu:24.04 ubuntu:25.10; do docker pull -q "$i" >/dev/null || exit 1; done
 pub() { docker run --rm -u "$(id -u):$(id -g)" -e HOME=/w -e GNUPGHOME=/w/gnupg -e CDC_APT_KEY=cdc@invalid \
   -v "$R:/r:ro" -v "$W:/w" cdc-apt-pub bash -ec "$1"; }
 pub 'mkdir -m700 /w/gnupg
@@ -33,6 +35,16 @@ upd() { docker exec "$1" apt-get update -o Dir::Etc::sourcelist=sources.list.d/c
   -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 2>&1; }
 ver() { docker exec "$1" dpkg-query -W -f='${Version}' cdc 2>/dev/null; }
 use() { docker exec -u u "$1" "$2" -ic "cdc x >/dev/null && echo \$PWD" 2>/dev/null | tail -n1; }   # $2: bash|zsh
+# the README's bash block that contains $1, verbatim; its rc lines (bash) and its zsh comment line
+readme() { awk -v RS='```' -v k="$1" 'NR % 2 == 0 && index($0, k)' "$R/README.md" | sed 1d; }
+RC=$(readme cdc.sources | grep -A1 "^grep -qsF 'cdc-scan init bash'"); ZRC=$(readme cdc.sources | sed -n 's/^# zsh: //p')
+ok readme-rc-lines "$(wc -l <<<"$RC") $(readme mktemp | grep -cF "$ZRC")" "2 1"   # both blocks: the same lines
+# $3 pasted twice into one open interactive shell $2 (its rc file read before the line existed), then cdc in it
+in_shell() { docker exec -i -u u "$1" "$2" -i <<<"$3
+$3
+cdc x >/dev/null && echo \"=\$PWD\"" 2>&1; }
+landed() { grep -o '=/.*' <<<"$1" | tail -n1 | cut -c2-; }   # a prompt may precede the line (zsh)
+rclines() { docker exec -u u "$1" grep -c 'cdc-scan init' "/home/u/$2"; }
 
 for img in debian:11 debian:13 ubuntu:24.04; do
   c=$(docker run -d -v "$W/repo:/repo:ro" "$img" sleep infinity) || { rc=1; continue; }; C+=("$c")
@@ -41,12 +53,16 @@ for img in debian:11 debian:13 ubuntu:24.04; do
   [ "$rc" = 0 ] || grep -E '^(W|E|Err):' <<<"$out"
   docker exec "$c" sh -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cdc >/dev/null 2>&1'
   ok "$img:installed" "$(ver "$c")" "$V"
-  docker exec "$c" sh -c 'useradd -m -s /bin/bash u && su u -c "mkdir -p ~/p/x.1 && echo \"eval \\\"\\\$(cdc-scan init bash)\\\"\" >>~/.bashrc"'
-  ok "$img:bash-setup" "$(use "$c" bash)" /home/u/p/x.1
+  docker exec "$c" sh -c 'useradd -m -s /bin/bash u && su u -c "mkdir -p ~/p/x.1"'
+  ok "$img:bash-open-shell" "$(landed "$(in_shell "$c" bash "$RC")")" /home/u/p/x.1
+  ok "$img:bash-rc-once" "$(rclines "$c" .bashrc)" 1
+  ok "$img:bash-new-shell" "$(use "$c" bash)" /home/u/p/x.1
   if [ "$img" = debian:13 ]; then   # zsh from the distro mirror (network)
     docker exec "$c" sh -c 'apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq zsh >/dev/null 2>&1
-      su u -c "echo \"eval \\\"\\\$(cdc-scan init zsh)\\\"\" >~/.zshrc"'
-    ok "$img:zsh-setup" "$(use "$c" zsh)" /home/u/p/x.1
+      su u -c "touch ~/.zshrc"'
+    ok "$img:zsh-open-shell" "$(landed "$(in_shell "$c" zsh "$ZRC")")" /home/u/p/x.1
+    ok "$img:zsh-rc-once" "$(rclines "$c" .zshrc)" 1
+    ok "$img:zsh-new-shell" "$(use "$c" zsh)" /home/u/p/x.1
   fi
 done
 
@@ -58,6 +74,21 @@ for c in "${C[@]}"; do
   ok "$img:upgraded" "$(ver "$c")" "$V2"
   ok "$img:works-after-upgrade" "$(use "$c" bash)" /home/u/p/x.1
 done
+
+# the README's .deb block as a sudo user with a 0750 home (Ubuntu >= 21.04), the download replaced by a copy
+c=$(docker run -d -v "$W/v1:/deb:ro" ubuntu:25.10 sleep infinity); C+=("$c")
+docker exec "$c" sh -c 'apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq sudo >/dev/null 2>&1
+  # apt must not read the pasted lines as answers; quiet 0: off a tty apt is quiet and hides its notices
+  printf "APT::Get::Assume-Yes \"true\";\nquiet \"0\";\n" >/etc/apt/apt.conf.d/90test
+  useradd -m -s /bin/bash u && chmod 750 /home/u && echo "u ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/u
+  su u -c "mkdir -p ~/p/x.1"'
+blk=$(readme mktemp | sed 's|^curl .*|cp /deb/cdc_'"$V"'_$(dpkg --print-architecture).deb "$f"|')
+out=$(in_shell "$c" bash "$blk")
+ok ubuntu:25.10:deb-installed "$(ver "$c")" "$V"
+ok ubuntu:25.10:deb-no-_apt-notice "$(grep -c "accessed by user '_apt'" <<<"$out")" 0
+ok ubuntu:25.10:deb-open-shell "$(landed "$out")" /home/u/p/x.1
+ok ubuntu:25.10:deb-rc-once "$(rclines "$c" .bashrc)" 1
+ok ubuntu:25.10:deb-tmp-clean "$(docker exec "$c" sh -c 'ls /tmp/*.deb 2>/dev/null | wc -l')" 0
 
 # pinned to another key: the repository is refused and nothing installs
 c=$(docker run -d -v "$W/repo:/repo:ro" -v "$W/other.asc:/other.asc:ro" debian:13 sleep infinity); C+=("$c")

@@ -99,9 +99,12 @@ it with the key in the secret `CDC_APT_GPG_KEY` and deploys it to GitHub Pages (
 repository holds the newest version only. First run: v0.1.0 (2026-11-27); the README's `.deb` and apt lines, the
 `curl | bash` install, `cdc -u` and `gh attestation verify` were then run against it in clean containers.
 
-`tests/e2e/apt.sh` runs exactly this against a `file:` repository signed with a throwaway ed25519 key: install,
-the `init` line in bash (and zsh on Debian 13), a newer version taken by `apt upgrade`, and refusal of a client
-pinned to another key; clients Debian 11, Debian 13 (apt 3, sqv), Ubuntu 24.04 (x86_64). The arm64 package was
+`tests/e2e/apt.sh` runs exactly this against a `file:` repository signed with a throwaway ed25519 key: install;
+the README's rc lines, taken from the README and pasted twice into a shell already open, leave one rc line and a
+working `cdc` in that shell and in a new one (bash; zsh on Debian 13); a newer version taken by `apt upgrade`;
+refusal of a client pinned to another key; clients Debian 11, Debian 13 (apt 3, sqv), Ubuntu 24.04 (x86_64). On
+Ubuntu 25.10 a sudo user with a 0750 home runs the README's `.deb` block (download replaced by a copy): installed,
+no `_apt` sandbox notice, no `.deb` left in `/tmp`. The arm64 package was
 installed and used once on the DGX Spark (Ubuntu 24.04 container, 2026-11-09).
 
 Requirements: bash ≥ 4.4 or zsh, and `cdc-scan`. Optional: git (`-g`; install and `cdc -u` from git), fzf
