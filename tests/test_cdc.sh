@@ -76,10 +76,14 @@ suite() { # $1 = shell
   check cache-hit-stale b/folder.2 folder      # by design within the TTL
   age() { awk -F'\t' -v OFS='\t' -v t=$(( $(date +%s) - 25 * 3600 )) '$2 == "folder" { $1 = t } 1' "$CDC_WALKS" >"$C/w" && mv "$C/w" "$CDC_WALKS"; }
   age; CDC_TTL=0 check ttl-off b/folder.2 folder
+  age; assert ttl-units "$(CDC_TTL=2d run 'cd "$T"; cdc -v folder 2>&1 >/dev/null' | grep -c 'cache, .*stale')" 0   # 25 h < 2d
   age; check ttl-stale  b/folder.2 folder      # past the TTL: the cache answers at once, a background walk refreshes
   for _ in $(seq 50); do [ "$(cached "$T/n/folder.61")" = 1 ] && break; sleep 0.1; done
   check ttl-refreshed  n/folder.61 folder       # ...so the next lookup sees the match created elsewhere
-  assert ttl-recorded "$(awk -F'\t' -v t=$(( $(date +%s) - 3600 )) '$2 == "folder" && $1 > t' "$CDC_WALKS" | wc -l | tr -d ' ')" 1
+  walked() { awk -F'\t' -v t=$(( $(date +%s) - 600 )) '$2 == "folder" && $1 > t' "$CDC_WALKS" | wc -l | tr -d ' '; }
+  for _ in $(seq 50); do [ "$(walked)" = 1 ] && break; sleep 0.1; done; assert ttl-recorded "$(walked)" 1
+  age; assert ttl-stale-said "$(CDC_TTL=30m run 'cd "$T"; cdc -v folder 2>&1 >/dev/null' | grep -c 'cache, .*stale')" 1
+  for _ in $(seq 50); do [ "$(walked)" = 1 ] && break; sleep 0.1; done   # its background walk ends before we go on
   mkdir -p "$T/m/folder.62"; touch -d '2026-04-03' "$T/m/folder.62"
   check refresh        m/folder.62 -r folder
   rm -r "$T/n" "$T/m"

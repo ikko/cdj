@@ -99,8 +99,8 @@ eval "$(cdc-scan init bash)"   # this shell too; new ones read ~/.bashrc
 install it; when fzf is missing, the installer prints the command for your system (e.g. `sudo apt install fzf`, `brew install fzf`).
 It works at once, also in shells already open (test `fzf-late`).
 
-Lookups are cached (milliseconds); a miss walks the tree in parallel. A name not walked for a day is answered from
-the cache at once and walked again in the background, for the next lookup. A new
+Lookups are cached (milliseconds); a miss walks the tree in parallel. A name not walked for an hour (`CDC_TTL`) is
+answered from the cache at once and walked again in the background, for the next lookup. A new
 sibling of a cached match (`project.3` next to `project.2`) is seen at once. `node_modules`, `.git`, `.venv` and other
 package and build caches are skipped, and so are the hidden directories of your home (`~/.*`: application state;
 `!~/.*` in `~/.cdcignore` brings them back, `cdc ~/.config nvim` searches one anyway); add your own globs, or paths
@@ -112,7 +112,7 @@ count when its group is one of your supplementary groups. Ctrl-C leaves you wher
 |---|---|
 | `CDC_ROOT` | default search root (default `$HOME`) |
 | `CDC_XDEV=1` | do not enter other filesystems (NFS, sshfs) |
-| `CDC_TTL` | hours until a lookup also walks again, in the background (default 24, `0` = never) |
+| `CDC_TTL` | age of a walk at which a lookup also walks again, in the background: `30m`, `2h`, `7d` (default `1h`, `0` = never) |
 | `CDC_ANY_OWNER=1` | accept directories of other users |
 | `CDC_PRINT=0` | do not print the directory landed in (as `-q`) |
 

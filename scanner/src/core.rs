@@ -91,7 +91,7 @@ USAGE
 
 HOW IT WORKS
   1. Cache lookup: cached dirs below the root named <name>|<name>.*; vanished or ignored ones are purged; newest wins.  ~ms
-     Used if <name> was walked at or above this root. A walk older than CDC_TTL hours (default 24) still answers at
+     Used if <name> was walked at or above this root. A walk older than CDC_TTL (default 1h) still answers at
      once, and a background walk refreshes the cache for the next lookup. A new sibling of a cached match
      (folder.3 next to folder.2) is seen at once: its parent changed since that walk.
   2. Otherwise a full walk of the root by cdc-scan (Rust, parallel); its newest 100 matches are cached; newest wins.
@@ -133,8 +133,8 @@ FILES / ENV
   ${CDC_HISTORY:-~/.local/cdc.history}  history "<epoch µs><TAB><path>", cut to 1000 lines past 2000
   ${CDC_IGNORE:-~/.cdcignore}           extra ignore globs
   ${CDC_WALKS:-~/.local/cdc.walks}      when each name was last walked below which root, max 1000 lines
-  CDC_TTL                               hours until a lookup also walks again, in the background (default 24;
-                                        0 = never)
+  CDC_TTL                               age of a walk at which a lookup also walks again, in the background:
+                                        30m, 2h, 7d, a number = hours (default 1h; 0 = never)
   CDC_ROOT                              default search root, a directory (default $HOME)
   CDC_SCAN                              path of cdc-scan (default: next to the sourced file)
   CDC_ANY_OWNER=1                       accept directories owned by other users too
@@ -243,13 +243,29 @@ fn now_s() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// How long a walk is trusted, from CDC_TTL in hours (default 24); `0` = forever.
-fn ttl() -> Option<u64> {
-    match env("CDC_TTL").and_then(|v| v.to_str().and_then(|s| s.trim().parse::<u64>().ok())) {
-        Some(0) => None,
-        Some(h) => Some(h.saturating_mul(3600)),
-        None => Some(24 * 3600),
+/// The default CDC_TTL: an hour. A stale answer costs no waiting (the walk runs in the background), only that
+/// walk, at most once an hour per name and root; the staleness it allows is what the TTL bounds.
+const TTL_DEFAULT: u64 = 3600;
+
+/// How long a walk is trusted, in seconds, from CDC_TTL: `30m`, `2h`, `7d`, a bare number is hours (as before
+/// 0.2); `0` = forever (None). Anything else: the default.
+pub fn parse_ttl(v: Option<&str>) -> Option<u64> {
+    let Some(v) = v.map(str::trim) else { return Some(TTL_DEFAULT) };
+    let (n, unit) = match v.char_indices().last() {
+        Some((i, 'm')) => (&v[..i], 60),
+        Some((i, 'h')) => (&v[..i], 3600),
+        Some((i, 'd')) => (&v[..i], 86400),
+        _ => (v, 3600),
+    };
+    match n.parse::<u64>() {
+        Ok(0) => None,
+        Ok(n) => Some(n.saturating_mul(unit)),
+        Err(_) => Some(TTL_DEFAULT),
     }
+}
+
+fn ttl() -> Option<u64> {
+    parse_ttl(env("CDC_TTL").as_deref().and_then(OsStr::to_str))
 }
 
 /// A walk record line: `<epoch s>\t<name>\t<root>` (the root last: it may contain tabs; names with a tab or
@@ -694,7 +710,7 @@ pub fn go(args: Vec<OsString>) -> ! {
     let rules = rules_env(&ign, &root);
     let cached = cached_below(&lines(&cf), &root, &q);
     let (wf, now) = (walks_file(), now_s());
-    // the cache answers if this name was walked at or above this root; past CDC_TTL hours (stale) it still answers
+    // the cache answers if this name was walked at or above this root; past CDC_TTL (stale) it still answers
     // at once, and a background walk refreshes it for the next lookup (stale-while-revalidate)
     let since = if fresh { None } else { covered_since(&lines(&wf), &root, &name, now, None) };
     let stale = since.is_some_and(|t| ttl().is_some_and(|l| now.saturating_sub(t) >= l));
@@ -1133,6 +1149,20 @@ mod tests {
         assert_eq!(c("/h", b"lib", None), Some(1)); // CDC_TTL=0: never expires
         assert_eq!(c("/h", b"doc", None), None);
         std::fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn ttl_units() {
+        assert_eq!(parse_ttl(None), Some(3600));
+        assert_eq!(parse_ttl(Some("24")), Some(86_400)); // a bare number: hours, as before
+        assert_eq!(
+            (parse_ttl(Some("30m")), parse_ttl(Some(" 2h ")), parse_ttl(Some("7d"))),
+            (Some(1800), Some(7200), Some(604_800))
+        );
+        assert_eq!((parse_ttl(Some("0")), parse_ttl(Some("0m"))), (None, None));
+        for bad in ["", "x", "1.5h", "-1", "5s"] {
+            assert_eq!(parse_ttl(Some(bad)), Some(3600), "{bad}");
+        }
     }
 
     #[test]
