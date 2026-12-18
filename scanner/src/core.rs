@@ -64,6 +64,8 @@ USAGE
                          cdc ~/code app, cdc .. x.   cdc folder.1 -> .../folder.1   cdc folder -> .../folder.2 (newest)
   cdc [from] <pattern> the same with * (any letters) and ? (one letter), matched by cdc, not the shell:
                          cdc *dmz* -> .../lab-dmz-config.   In scripts (no alias there) quote it: cdc '*dmz*'
+  cdc [from] a/b/<name> the same, below a directory matching a and, deeper, one matching b (any depth):
+                         cdc code27/*dmz*, cdc app/src (each part a name or a pattern)
   cdc -g <name>        search from the [g]it repository root (takes no <from>)
   cdc -r [from] <name> RESCAN: drop cached matches below the search root, walk the tree again, refresh the cache
   cdc -v ...           say how the answer was found, on stderr: from the cache (matches, last walk) or by a walk
@@ -290,7 +292,7 @@ pub fn covered_since(recs: &[Vec<u8>], root: &Path, name: &[u8], now: u64, ttl: 
 
 /// Matches next to the valid cached ones that appeared since the walk at `since` (their parent's mtime changed):
 /// one `read_dir` per changed parent. The usual case: folder.3 created next to the cached folder.2.
-fn new_siblings(valid: &[Vec<u8>], since: u64, root: &Path, m: &Matcher, r: &Rules) -> Vec<(SystemTime, Vec<u8>)> {
+fn new_siblings(valid: &[Vec<u8>], since: u64, root: &Path, q: &Query, r: &Rules) -> Vec<(SystemTime, Vec<u8>)> {
     let known: HashSet<&[u8]> = valid.iter().map(|v| v.as_slice()).collect();
     let mut parents: Vec<&[u8]> = valid.iter().map(|v| &v[..v.iter().rposition(|&c| c == b'/').unwrap_or(0)]).collect();
     parents.sort_unstable();
@@ -302,7 +304,7 @@ fn new_siblings(valid: &[Vec<u8>], since: u64, root: &Path, m: &Matcher, r: &Rul
         for e in rd.flatten() {
             let path = e.path().into_os_string().into_vec();
             let skip = e.file_type().map_or(true, |t| !t.is_dir()) || path.contains(&b'\n'); // S13, like the walk
-            if skip || !m.is_match(basename(&path)) || known.contains(&path[..]) {
+            if skip || !q.matches(root, &path) || known.contains(&path[..]) {
                 continue;
             }
             if let Verdict::Valid(t) = walk::verdict(root, &os(&path), r) {
@@ -502,13 +504,53 @@ fn basename(p: &[u8]) -> &[u8] {
     &p[p.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1)..]
 }
 
-/// Cached paths strictly below `root` whose basename is `name` or `name.*`.
-fn cached_below(cache: &[Vec<u8>], root: &Path, m: &Matcher) -> Vec<Vec<u8>> {
+/// What `cdc <word>` looks for. `a/b/name`: a directory matching `name` (a stem or a pattern) below a directory
+/// matching `a` and, further down, one matching `b`, at any depth below the search root: `cdc code27/*dmz*`,
+/// `cdc app/src`. The parts narrow the answer; the walk is the same as for `name`.
+pub struct Query {
+    m: Matcher,
+    up: Vec<Matcher>,
+}
+
+impl Query {
+    /// None: an empty part (`a//b`, `/x`, `x/`).
+    pub fn new(word: &[u8]) -> Option<Self> {
+        let parts: Vec<&[u8]> = word.split(|&c| c == b'/').collect();
+        let (last, up) = parts.split_last()?;
+        if parts.iter().any(|p| p.is_empty()) {
+            return None;
+        }
+        Some(Query { m: Matcher::name(last.to_vec()), up: up.iter().map(|p| Matcher::name(p.to_vec())).collect() })
+    }
+
+    /// `p`, below `root`, has the name and the parts above it in order (greedy: the first fitting ancestor each).
+    pub fn matches(&self, root: &Path, p: &[u8]) -> bool {
+        self.m.is_match(basename(p)) && self.up_ok(root, p)
+    }
+
+    fn up_ok(&self, root: &Path, p: &[u8]) -> bool {
+        if self.up.is_empty() {
+            return true;
+        }
+        let p = Path::new(OsStr::from_bytes(p));
+        let rel = p.strip_prefix(root).unwrap_or(p);
+        let mut want = self.up.iter().peekable();
+        for c in rel.parent().into_iter().flat_map(Path::components) {
+            if want.peek().is_some_and(|m| m.is_match(c.as_os_str().as_bytes())) {
+                want.next();
+            }
+        }
+        want.peek().is_none()
+    }
+}
+
+/// Cached paths strictly below `root` that match the query.
+fn cached_below(cache: &[Vec<u8>], root: &Path, q: &Query) -> Vec<Vec<u8>> {
     let mut pre = root.as_os_str().as_bytes().to_vec();
     if pre.last() != Some(&b'/') {
         pre.push(b'/');
     }
-    cache.iter().filter(|l| l.len() > pre.len() && l.starts_with(&pre) && m.is_match(basename(l))).cloned().collect()
+    cache.iter().filter(|l| l.len() > pre.len() && l.starts_with(&pre) && q.matches(root, l)).cloned().collect()
 }
 
 fn os(b: &[u8]) -> PathBuf {
@@ -644,11 +686,11 @@ pub fn go(args: Vec<OsString>) -> ! {
         Some(n) if !n.is_empty() => n.as_bytes().to_vec(),
         _ => fail(2, USAGE),
     };
-    let m = Matcher::name(name.clone());
+    let q = Query::new(&name).unwrap_or_else(|| fail(2, "cdc: an empty part in a/b (cdc -h)"));
     let t0 = std::time::Instant::now();
     let (cf, ign) = (cache_file(), ignores_abs());
     let rules = rules_env(&ign, &root);
-    let cached = cached_below(&lines(&cf), &root, &m);
+    let cached = cached_below(&lines(&cf), &root, &q);
     let (wf, now) = (walks_file(), now_s());
     // the cache answers only if this name was walked at or above this root within CDC_TTL hours
     let since = if fresh { None } else { covered_since(&lines(&wf), &root, &name, now, ttl()) };
@@ -677,7 +719,7 @@ pub fn go(args: Vec<OsString>) -> ! {
             }
         }
         cache_del(&cf, &dead);
-        let new = new_siblings(&valid, since, &root, &m, &rules);
+        let new = new_siblings(&valid, since, &root, &q, &rules);
         for (t, p) in &new {
             if better(&best, *t, p) {
                 best = Some((*t, p.clone()));
@@ -704,9 +746,12 @@ pub fn go(args: Vec<OsString>) -> ! {
     let target = match best {
         Some((_, p)) => p,
         None => {
-            let hits = walk::walk(&root, &m, &rules, &walk::Opts { threads: 0, quiet: silent(), verbose });
-            let hits: Vec<(SystemTime, Vec<u8>)> =
-                hits.into_iter().map(|(t, p)| (t, p.into_os_string().into_vec())).collect();
+            let hits = walk::walk(&root, &q.m, &rules, &walk::Opts { threads: 0, quiet: silent(), verbose });
+            let hits: Vec<(SystemTime, Vec<u8>)> = hits
+                .into_iter()
+                .map(|(t, p)| (t, p.into_os_string().into_vec()))
+                .filter(|(_, p)| q.up_ok(&root, p)) // before the newest 100 are cached: they are this query's
+                .collect();
             let all: Vec<Vec<u8>> = hits.iter().take(WALK_KEEP).map(|(_, p)| p.clone()).collect();
             if every {
                 found = hits;
@@ -899,11 +944,24 @@ pub fn complete(words: Vec<OsString>) -> ! {
     } else {
         let ign = ignores_abs();
         let r = rules_env(&ign, &root);
+        // `a/b/wo<TAB>`: the last part is completed, below the others, and the word keeps them (`a/b/word`)
+        let cut = cur.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1);
+        let (head, tail) = cur.split_at(cut);
+        let up = if head.is_empty() {
+            Some(Query { m: Matcher::prefix(Vec::new()), up: Vec::new() })
+        } else {
+            Query::new(&[head, b"x"].concat()) // the parts above; `x` stands in for the name
+        };
+        let Some(Query { up, .. }) = up else { std::process::exit(0) };
         // a pattern is completed as one that may go on (`*dmz` -> `*dmz*`); else names starting with the word
-        let m = if walk::is_pattern(&cur) { Matcher::glob([&cur[..], b"*"].concat()) } else { Matcher::prefix(cur) };
-        let hits = walk::walk(&root, &m, &r, &walk::Opts { threads: 0, quiet: true, verbose: false });
+        let m =
+            if walk::is_pattern(tail) { Matcher::glob([tail, b"*"].concat()) } else { Matcher::prefix(tail.to_vec()) };
+        let q = Query { m, up };
+        let hits = walk::walk(&root, &q.m, &r, &walk::Opts { threads: 0, quiet: true, verbose: false });
         hits.iter()
-            .map(|(_, p)| basename(p.as_os_str().as_bytes()).to_vec())
+            .map(|(_, p)| p.as_os_str().as_bytes())
+            .filter(|p| q.up_ok(&root, p))
+            .map(|p| [head, basename(p)].concat())
             .filter(|n| seen.insert(n.clone()))
             .take(200)
             .collect()
@@ -986,9 +1044,22 @@ mod tests {
     #[test]
     fn cached_below_root() {
         let c = vec![b"/r/a/folder.1".to_vec(), b"/r/folderly".to_vec(), b"/rx/folder".to_vec(), b"/folder".to_vec()];
-        let m = Matcher::stem(b"folder".to_vec());
+        let m = Query::new(b"folder").unwrap();
         assert_eq!(cached_below(&c, Path::new("/r"), &m), vec![b"/r/a/folder.1".to_vec()]);
         assert_eq!(cached_below(&c, Path::new("/"), &m).len(), 3); // root "/" is a prefix of everything
+    }
+
+    #[test]
+    fn query_parts() {
+        let q = |w: &str, root: &str, p: &str| Query::new(w.as_bytes()).unwrap().matches(Path::new(root), p.as_bytes());
+        assert!(q("code27/*dmz*", "/h", "/h/code27/lab-dmz-config") && q("code27/*dmz*", "/h", "/h/code27/x/y/dmz.1"));
+        assert!(!q("code27/*dmz*", "/h", "/h/code26/lab-dmz-config") && !q("code27/x", "/h/code27", "/h/code27/x"));
+        assert!(q("a/b/src", "/", "/a/x/b/src") && !q("b/a/src", "/", "/a/x/b/src")); // in order
+        assert!(q("app/src", "/h", "/h/App.2/src") && q("c?de*/src", "/h", "/h/code27/src")); // smart case, patterns
+        assert!(!q("src/src", "/h", "/h/src") && q("src/src", "/h", "/h/src/src")); // a part is an ancestor
+        for bad in ["a//b", "/a", "a/", ""] {
+            assert!(Query::new(bad.as_bytes()).is_none(), "{bad}");
+        }
     }
 
     #[test]

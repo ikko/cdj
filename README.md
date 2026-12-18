@@ -79,6 +79,7 @@ eval "$(cdc-scan init bash)"   # this shell too; new ones read ~/.bashrc
 |---|---|
 | `cdc <name>` | cd to the newest dir named `<name>` or `<name>.*` below `$CDC_ROOT` (default `$HOME`), and print it |
 | `cdc *dmz*` | the same for a pattern (`*`, `?`), matched by cdc, not the shell; `cdc *dmz<TAB>` completes it |
+| `cdc app/src` | the newest `src` below a directory named `app` (any depth; each part a name or a pattern) |
 | `cdc [from] <name>` | search below `from` instead (`.`, `..`, `~/code`, any path) |
 | `cdc -r <name>` | rescan: ignore the cache (finds dirs created since the last lookup) |
 | `cdc -g <name>` | search from the git repository root |

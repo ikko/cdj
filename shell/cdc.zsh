@@ -51,7 +51,9 @@ function cdc {   # `function` form: the `alias cdc` below would otherwise expand
   o=$(_cdc go "$@") || return   # "<cursor>\t<dir>"; Ctrl-C here leaves $PWD untouched
   [[ $w != a ]] || { zmodload -F zsh/datetime b:strftime
     while IFS=$'\t' read -r s p; do strftime -s t '%F %R' $s; print -r -- "$t  $p"; done <<<$o; return; }
-  [[ -z $w ]] || { print -r -- "${o#*$'\t'}"; return; }   # -w: where, not there
+  if [[ -n $w ]]; then   # -w: where, not there. Raw for $(…); quoted on a terminal if it holds control characters (S5)
+    p=${o#*$'\t'}; if [[ -t 1 && $p == *[[:cntrl:]]* ]]; then print -r -- ${(q+)p}; else print -r -- $p; fi; return
+  fi
   builtin cd -- "${o#*$'\t'}" || return
   _CDC_TS=${o%%$'\t'*}; _CDC_LAST=$PWD
 }

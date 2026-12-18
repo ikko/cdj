@@ -46,6 +46,11 @@ suite() { # $1 = shell
   check pattern-q     a/folder.1 'f?lder.1'
   check pattern-none  ""         '*zzz*'
   check pattern-ign   ""         '*.egg-info'  # ignored names stay ignored
+  # parts: a/name = name below a directory matching a (any depth, in order); the newer b/folder.2 is not below a
+  check part          a/folder.1 a/folder
+  check part-pattern  a/folder.1 'a/f*'
+  check part-none     ""         c/folder
+  assert part-empty   "$(at "$T" a//folder)" "2 $T"
   mkdir -p "$T/cs/Casey.1"
   check case-folds    cs/Casey.1 casey
   check case-exact    cs/Casey.1 Casey
@@ -175,7 +180,12 @@ suite() { # $1 = shell
   # the timestamp field of a history line is printed as a number, whatever the file holds
   cp "$CDC_HISTORY" "$T/.hk"; printf '17\e]0;pwned\a000000\t%s\n' "$T" >>"$CDC_HISTORY"
   assert esc-hist-ts "$(run 'cdc -H 1' 2>&1 | grep -c $'\e')" 0; mv "$T/.hk" "$CDC_HISTORY"
-  assert esc-print-quoted "$(run 'cd "$T"; cdc -p evil 2>&1')" "$(printf '%q' "$T/$e")"; rm -rf "${T:?}/$e"
+  assert esc-print-quoted "$(run 'cd "$T"; cdc -p evil 2>&1')" "$(printf '%q' "$T/$e")"
+  assert esc-where-raw "$(run 'cdc -w evil')" "$T/$e"   # captured: the bytes, for $(cdc -w …)
+  if script -qec true /dev/null >/dev/null 2>&1; then   # on a terminal: quoted, never raw (util-linux script)
+    assert esc-where-tty "$(script -qec "${X[*]} -c '. \"\$G\"; cdc -w evil'" /dev/null | grep -c $'\e')" 0
+  fi
+  rm -rf "${T:?}/$e"
   assert list-missing "$(run 'cdc -l evil')" "$(printf '%q' "$T/$e")  [missing]"
   # names starting with '-' need --
   mkdir -p "$T/-dash"; check dashdash -dash -- -dash; rmdir "$T/-dash"
@@ -270,6 +280,7 @@ suite() { # $1 = shell
     assert complete-glue "$(run 'cd "$T"; COMP_WORDS=(cdc fold); COMP_CWORD=1; _cdc_complete; printf "%s\n" "${COMPREPLY[@]}"' | LC_ALL=C sort | paste -sd' ')" \
       "folder.1 folder.2 folder.3 folder.8 folderly"
     assert complete-path-space "$(run 'cd "$T"; COMP_WORDS=(cdc ./sp); COMP_CWORD=1; _cdc_complete; echo "${#COMPREPLY[@]}:${COMPREPLY[0]}"')" "1:./sp ace"
+    assert complete-part "$(run 'cd "$T"; COMP_WORDS=(cdc a/fol); COMP_CWORD=1; _cdc_complete; printf "%s\n" "${COMPREPLY[@]}"')" "a/folder.1"
     assert complete-pattern "$(run 'cd "$T"; COMP_WORDS=(cdc "*lder.2"); COMP_CWORD=1; _cdc_complete; printf "%s\n" "${COMPREPLY[@]}"')" "folder.2"
     mkdir "$T/b/sp ace.9"; assert complete-quoted "$(run 'cd "$T"; COMP_WORDS=(cdc "sp a"); COMP_CWORD=1; _cdc_complete; echo "${COMPREPLY[0]}"')" 'sp\ ace.9'; rmdir "$T/b/sp ace.9"
   fi
@@ -295,6 +306,7 @@ assert complete-prefix "$(complete_core fold)" "folder.1 folder.2 folder.8 folde
 assert complete-exact  "$(complete_core folder.2)" 'folder.2'
 assert complete-flag   "$(complete_core -)" "-- --all --help --quiet --silent --where -H -a -g -h -i -l -p -q -r -s -u -v -w"
 assert complete-pattern "$(complete_core '*lder.')" "folder.1 folder.2 folder.8"
+assert complete-part "$(complete_core 'repo/*.8')" "repo/folder.8"
 assert complete-smart-case "$(mkdir -p "$T/F/FOLDX"; complete_core foldx; rm -r "$T/F")" "FOLDX"
 assert complete-after-flag "$(complete_core -r folder.2)" "folder.2"
 assert complete-empty-cached "$(complete_core "")" "folder.1"

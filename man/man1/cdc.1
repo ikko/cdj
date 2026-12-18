@@ -81,6 +81,9 @@ exactly folder.1
 .B cdc *dmz*
 the newest directory with dmz in its name, such as lab\-dmz\-config; the shell does not expand the pattern
 .TP
+.B cdc code27/*dmz*
+the same, but only below a directory matching code27 (at any depth; parts in order)
+.TP
 .B cdc . build
 below the current directory
 .TP
@@ -205,6 +208,8 @@ in bash,
 .B noglob
 in zsh) passes it unexpanded; aliases do not apply in scripts, so quote it there.
 A directory whose name holds * or ? is reached through the pattern that matches it.
+A word with / names parts: a/b/name is a match of name below a directory matching a and, further down,
+one matching b, each part a name or a pattern; an empty part is a usage error.
 Smart case: a word without capitals matches any case, one with a capital only that case.
 Accented Latin letters (U+00C0\(enU+017F) match in either Unicode form,
 precomposed (what a terminal sends) or decomposed (letter + combining accent, as on HFS+ copies).

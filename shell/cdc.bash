@@ -51,7 +51,9 @@ function cdc {   # `function` form: the `alias cdc` below would otherwise expand
   for p; do case $p in -w|--where) w=1;; -a|--all) w=a; break;; --) break;; -?*) ;; *) break;; esac; done
   o=$(_cdc go "$@") || return   # "<cursor>\t<dir>"; Ctrl-C here leaves $PWD untouched
   [ "$w" != a ] || { while IFS=$'\t' read -r s p; do printf '%(%F %R)T  %s\n' "$s" "$p"; done <<<"$o"; return; }
-  [ -z "$w" ] || { printf '%s\n' "${o#*$'\t'}"; return; }   # -w: where, not there
+  if [ -n "$w" ]; then   # -w: where, not there. Raw for $(…); quoted on a terminal if it holds control characters (S5)
+    p=${o#*$'\t'}; if [ -t 1 ] && [[ $p == *[[:cntrl:]]* ]]; then printf '%q\n' "$p"; else printf '%s\n' "$p"; fi; return
+  fi
   cd -- "${o#*$'\t'}" || return
   _CDC_TS=${o%%$'\t'*}; _CDC_LAST=$PWD
 }
