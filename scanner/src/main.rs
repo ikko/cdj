@@ -3,6 +3,7 @@
 //! Commands used by the shell glue (shell/cdc.bash, shell/cdc.zsh); see core.rs:
 //!   cdc-scan go ARGS…        lookup / `-` / `+`: prints `<cursor>\t<dir>` for the glue to cd to
 //!   cdc-scan list [SUBSTR] | hist [N] | hist-add DIR | pick | ignores | help | complete WORDS…
+//!   cdc-scan refresh ROOT WORD   the background walk after a stale cache answer (see core::refresh_later)
 //!   cdc-scan init bash|zsh   the glue itself, for `eval "$(cdc-scan init bash)"` (packages, cargo)
 //!   cdc-scan --version
 //! Raw walk (benchmarks, tests): prints NUL-terminated absolute paths (basenames with --names), newest mtime first.
@@ -48,6 +49,7 @@ fn main() {
         Some("help") => print!("{}", core::HELP),
         Some("init") => core::init(args.get(1).cloned()),
         Some("complete") => core::complete(rest()),
+        Some("refresh") => core::refresh(rest()),
         _ => raw_walk(args),
     }
 }

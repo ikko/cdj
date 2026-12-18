@@ -91,15 +91,16 @@ USAGE
 
 HOW IT WORKS
   1. Cache lookup: cached dirs below the root named <name>|<name>.*; vanished or ignored ones are purged; newest wins.  ~ms
-     Used only if <name> was walked at or above this root within CDC_TTL hours (default 24). A new sibling of a
-     cached match (folder.3 next to folder.2) is seen at once: its parent changed since that walk.
+     Used if <name> was walked at or above this root. A walk older than CDC_TTL hours (default 24) still answers at
+     once, and a background walk refreshes the cache for the next lookup. A new sibling of a cached match
+     (folder.3 next to folder.2) is seen at once: its parent changed since that walk.
   2. Otherwise a full walk of the root by cdc-scan (Rust, parallel); its newest 100 matches are cached; newest wins.
      The walk starts with one thread and, if it outlasts 50 ms, samples /proc/stat: it adds as many threads as there
      are idle cores, so a busy machine is not starved and an idle one is used fully (no /proc/stat: all cores, on
      Apple Silicon the performance cores: the efficiency cores slow the walk down). On a TTY a transient line
      shows the thread count while scanning and is erased afterwards; -v keeps a summary.
-  Consequence of 1: a match created elsewhere (a new checkout, not next to a cached one) is seen after the TTL, or
-  at once with 'cdc -r <name>'.
+  Consequence of 1: a match created elsewhere (a new checkout, not next to a cached one) is seen by the first lookup
+  after the TTL's background walk, or at once with 'cdc -r <name>'.
   <name>.* matches at the dot boundary: 'folder' never matches 'folderly'. A pattern (a word with * or ?) matches the
   whole name or the part before a dot, like <name>: 'lab-*' finds lab-dmz.2. Smart case: a word without capitals
   matches any case ('dmz' finds DMZ), one with capitals only that case. Accented Latin letters match in either
@@ -132,7 +133,8 @@ FILES / ENV
   ${CDC_HISTORY:-~/.local/cdc.history}  history "<epoch µs><TAB><path>", cut to 1000 lines past 2000
   ${CDC_IGNORE:-~/.cdcignore}           extra ignore globs
   ${CDC_WALKS:-~/.local/cdc.walks}      when each name was last walked below which root, max 1000 lines
-  CDC_TTL                               hours a walk keeps the cache trusted for its name (default 24; 0 = always)
+  CDC_TTL                               hours until a lookup also walks again, in the background (default 24;
+                                        0 = never)
   CDC_ROOT                              default search root, a directory (default $HOME)
   CDC_SCAN                              path of cdc-scan (default: next to the sourced file)
   CDC_ANY_OWNER=1                       accept directories owned by other users too
@@ -692,8 +694,10 @@ pub fn go(args: Vec<OsString>) -> ! {
     let rules = rules_env(&ign, &root);
     let cached = cached_below(&lines(&cf), &root, &q);
     let (wf, now) = (walks_file(), now_s());
-    // the cache answers only if this name was walked at or above this root within CDC_TTL hours
-    let since = if fresh { None } else { covered_since(&lines(&wf), &root, &name, now, ttl()) };
+    // the cache answers if this name was walked at or above this root; past CDC_TTL hours (stale) it still answers
+    // at once, and a background walk refreshes it for the next lookup (stale-while-revalidate)
+    let since = if fresh { None } else { covered_since(&lines(&wf), &root, &name, now, None) };
+    let stale = since.is_some_and(|t| ttl().is_some_and(|l| now.saturating_sub(t) >= l));
     let mut best: Option<(SystemTime, Vec<u8>)> = None;
     let mut found: Vec<(SystemTime, Vec<u8>)> = Vec::new(); // -a: every valid match
     let better = |best: &Option<(SystemTime, Vec<u8>)>, t: SystemTime, p: &Vec<u8>| {
@@ -730,9 +734,10 @@ pub fn go(args: Vec<OsString>) -> ! {
             let age = now.saturating_sub(since);
             let age = if age < 3600 { format!("{} min", age / 60) } else { format!("{} h", age / 3600) };
             eprintln!(
-                "cdc-scan: cache, {} cached matches, {} new siblings, walked {age} ago, {:.3}s (cdc -r rescans)",
+                "cdc-scan: cache, {} cached matches, {} new siblings, walked {age} ago{}, {:.3}s (cdc -r rescans)",
                 valid.len(),
                 new.len(),
+                if stale { " (stale: walking again in the background)" } else { "" },
                 t0.elapsed().as_secs_f64()
             );
         }
@@ -744,24 +749,22 @@ pub fn go(args: Vec<OsString>) -> ! {
         }
     }
     let target = match best {
-        Some((_, p)) => p,
+        Some((_, p)) => {
+            if stale {
+                refresh_later(&root, &name);
+            }
+            p
+        }
         None => {
-            let hits = walk::walk(&root, &q.m, &rules, &walk::Opts { threads: 0, quiet: silent(), verbose });
-            let hits: Vec<(SystemTime, Vec<u8>)> = hits
-                .into_iter()
-                .map(|(t, p)| (t, p.into_os_string().into_vec()))
-                .filter(|(_, p)| q.up_ok(&root, p)) // before the newest 100 are cached: they are this query's
-                .collect();
-            let all: Vec<Vec<u8>> = hits.iter().take(WALK_KEEP).map(|(_, p)| p.clone()).collect();
+            let hits = walk_store(&root, &q, &name, &rules, now, &walk::Opts { threads: 0, quiet: silent(), verbose });
+            let Some((_, first)) = hits.first() else {
+                fail(1, &format!("cdc: '{}' not found", String::from_utf8_lossy(&name)))
+            };
+            let first = first.clone();
             if every {
                 found = hits;
             }
-            walk_record(&wf, &root, &name, now);
-            if all.is_empty() {
-                fail(1, &format!("cdc: '{}' not found", String::from_utf8_lossy(&name)));
-            }
-            cache_add(&cf, &all);
-            all[0].clone()
+            first
         }
     };
     if every {
@@ -771,6 +774,51 @@ pub fn go(args: Vec<OsString>) -> ! {
         hist_add(&hist_file(), &target);
     }
     goto(b"", &target, print)
+}
+
+/// Walk `root` for the query, cache its newest 100 matches, then record the walk (in that order: a lookup that sees
+/// the new record must find the new matches); every match, newest first.
+fn walk_store(root: &Path, q: &Query, name: &[u8], r: &Rules, now: u64, o: &walk::Opts) -> Vec<(SystemTime, Vec<u8>)> {
+    let hits: Vec<(SystemTime, Vec<u8>)> = walk::walk(root, &q.m, r, o)
+        .into_iter()
+        .map(|(t, p)| (t, p.into_os_string().into_vec()))
+        .filter(|(_, p)| q.up_ok(root, p)) // before the newest 100 are cached: they are this query's
+        .collect();
+    let keep: Vec<Vec<u8>> = hits.iter().take(WALK_KEEP).map(|(_, p)| p.clone()).collect();
+    if !keep.is_empty() {
+        cache_add(&cache_file(), &keep);
+    }
+    walk_record(&walks_file(), root, name, now);
+    hits
+}
+
+/// The cache answered for a walk older than CDC_TTL: walk again in the background so the next lookup is current
+/// and this one did not wait. Detached: its own process group (Ctrl-C at the prompt does not reach it), no stdio
+/// (the glue's `$(…)` does not wait for it); it inherits the CDC_* settings, so it walks by the same rules.
+fn refresh_later(root: &Path, name: &[u8]) {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let Ok(exe) = std::env::current_exe() else { return };
+    let _ = std::process::Command::new(exe)
+        .arg("refresh")
+        .arg(root)
+        .arg(OsStr::from_bytes(name))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn();
+}
+
+/// `cdc-scan refresh ROOT WORD`: the background walk of `refresh_later`.
+pub fn refresh(args: Vec<OsString>) -> ! {
+    let [root, word] = &args[..] else { fail(2, "usage: cdc-scan refresh ROOT WORD") };
+    let q = Query::new(word.as_bytes()).unwrap_or_else(|| fail(2, "cdc-scan: refresh: an empty part"));
+    let root = PathBuf::from(root);
+    let ign = ignores_abs();
+    let rules = rules_env(&ign, &root);
+    walk_store(&root, &q, word.as_bytes(), &rules, now_s(), &walk::Opts { threads: 0, quiet: true, verbose: false });
+    std::process::exit(0);
 }
 
 /// `cdc -a`: every match, newest first, as `<epoch s>\t<path shown>` (the glue formats the time, as for -H).

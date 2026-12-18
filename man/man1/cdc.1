@@ -223,11 +223,12 @@ Symbolic links are not followed.
 .SH CACHE
 The cache answers for
 .I name
-only if it was walked at or above the search root within
+if it was walked at or above the search root; otherwise the root is walked and its newest 100 matches are cached.
+A walk older than
 .B CDC_TTL
-hours; otherwise the root is walked again and its newest 100 matches are cached.
+hours still answers at once, and a background walk refreshes the cache for the next lookup.
 A new sibling of a cached match is seen at once (its parent changed since the walk);
-a match created elsewhere is seen after the TTL, or at once with
+a match created elsewhere is seen by the first lookup after that background walk, or at once with
 .BR "cdc \-r" .
 Vanished, ignored and foreign entries are purged when a lookup touches them.
 .SH IGNORE
@@ -275,7 +276,7 @@ do not print the directory landed in (as
 any other value, or unset: print
 .TP
 .B CDC_TTL
-hours a walk keeps the cache trusted for its name (default 24; 0 = always)
+hours until a cached answer also starts a background walk (default 24; 0 = never)
 .TP
 .BR CDC_CACHE ,\  CDC_HISTORY ,\  CDC_IGNORE ,\  CDC_WALKS
 override the files below

@@ -63,7 +63,8 @@ suite() { # $1 = shell
   assert cache-pruned  "$(cached "$T/.git/folder.9")" 0
   assert cache-private "$(stat -c %a "$CDC_CACHE")" 600
   # freshness: a new sibling of a cached match is seen at once (its parent changed since the walk); a new match
-  # elsewhere only after CDC_TTL hours (record aged here) or with -r; CDC_TTL=0 trusts the cache forever
+  # elsewhere after the background walk of a lookup past CDC_TTL hours (record aged here), or with -r; CDC_TTL=0:
+  # the cache is never stale
   mkdir "$T/b/folder.4"; touch -d '2026-04-01' "$T/b/folder.4"
   check sibling-seen   b/folder.4 folder
   rmdir "$T/b/folder.4"
@@ -75,7 +76,10 @@ suite() { # $1 = shell
   check cache-hit-stale b/folder.2 folder      # by design within the TTL
   age() { awk -F'\t' -v OFS='\t' -v t=$(( $(date +%s) - 25 * 3600 )) '$2 == "folder" { $1 = t } 1' "$CDC_WALKS" >"$C/w" && mv "$C/w" "$CDC_WALKS"; }
   age; CDC_TTL=0 check ttl-off b/folder.2 folder
-  age; check ttl-expired n/folder.61 folder
+  age; check ttl-stale  b/folder.2 folder      # past the TTL: the cache answers at once, a background walk refreshes
+  for _ in $(seq 50); do [ "$(cached "$T/n/folder.61")" = 1 ] && break; sleep 0.1; done
+  check ttl-refreshed  n/folder.61 folder       # ...so the next lookup sees the match created elsewhere
+  assert ttl-recorded "$(awk -F'\t' -v t=$(( $(date +%s) - 3600 )) '$2 == "folder" && $1 > t' "$CDC_WALKS" | wc -l | tr -d ' ')" 1
   mkdir -p "$T/m/folder.62"; touch -d '2026-04-03' "$T/m/folder.62"
   check refresh        m/folder.62 -r folder
   rm -r "$T/n" "$T/m"
