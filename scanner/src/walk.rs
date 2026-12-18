@@ -15,31 +15,98 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-/// The query, decomposed (see `nfd`); build with `stem` / `prefix`.
-pub enum Matcher {
-    Stem(Vec<u8>),
-    Prefix(Vec<u8>),
+/// The query, decomposed (see `nfd`) and, without capitals in it, case-folded (smart case, like fd and ripgrep:
+/// `dmz` matches `DMZ`, `Dmz` only `Dmz`). Build with `name` (a lookup), `stem`, `prefix` or `glob`.
+pub struct Matcher {
+    kind: Kind,
+    q: Vec<u8>,
+    fold: bool,
+}
+
+enum Kind {
+    Stem,   // `q` or `q.*`
+    Prefix, // starts with `q`, at a letter boundary
+    Glob,   // `*` / `?` pattern, whole name or the part before a dot (see `glob_stem`)
+}
+
+/// A lookup word with `*` or `?` is a pattern.
+pub fn is_pattern(q: &[u8]) -> bool {
+    q.iter().any(|&c| c == b'*' || c == b'?')
 }
 
 impl Matcher {
+    fn new(kind: Kind, q: &[u8]) -> Self {
+        let d = nfd(q);
+        let fold = !has_upper(&d);
+        let q = if fold { fold_case(&d).into_owned() } else { d.into_owned() };
+        Matcher { kind, q, fold }
+    }
+
+    /// What `cdc <word>` looks for: a pattern if the word holds `*` or `?`, else a stem.
+    pub fn name(q: Vec<u8>) -> Self {
+        Self::new(if is_pattern(&q) { Kind::Glob } else { Kind::Stem }, &q)
+    }
+
     pub fn stem(q: Vec<u8>) -> Self {
-        Matcher::Stem(nfd(&q).into_owned())
+        Self::new(Kind::Stem, &q)
     }
 
     pub fn prefix(q: Vec<u8>) -> Self {
-        Matcher::Prefix(nfd(&q).into_owned())
+        Self::new(Kind::Prefix, &q)
+    }
+
+    pub fn glob(q: Vec<u8>) -> Self {
+        Self::new(Kind::Glob, &q)
     }
 
     pub fn is_match(&self, n: &[u8]) -> bool {
-        let n = nfd(n);
-        match self {
-            Matcher::Stem(s) => *n == **s || (n.len() > s.len() && n.starts_with(s) && n[s.len()] == b'.'),
+        let d = nfd(n);
+        let f = if self.fold { fold_case(&d) } else { std::borrow::Cow::Borrowed(&d[..]) };
+        let (n, s) = (&f[..], &self.q[..]);
+        match self.kind {
+            Kind::Stem => n == s || (n.len() > s.len() && n.starts_with(s) && n[s.len()] == b'.'),
             // a prefix ends between letters, not between a letter and its accent (`a` is not a prefix of `á`)
-            Matcher::Prefix(p) => {
-                n.starts_with(p) && !matches!(n[p.len()..], [0xcc, 0x80..=0xbf, ..] | [0xcd, 0x80..=0xaf, ..])
-            }
+            Kind::Prefix => n.starts_with(s) && !accent_at(&n[s.len()..]),
+            Kind::Glob => glob_stem(s, n),
         }
     }
+}
+
+/// `s` starts with a combining accent (U+0300-U+036F): the rest of the letter before it.
+fn accent_at(s: &[u8]) -> bool {
+    matches!(s, [0xcc, 0x80..=0xbf, ..] | [0xcd, 0x80..=0xaf, ..])
+}
+
+fn has_upper(q: &[u8]) -> bool {
+    match std::str::from_utf8(q) {
+        Ok(t) => t.chars().any(char::is_uppercase),
+        Err(_) => q.iter().any(u8::is_ascii_uppercase),
+    }
+}
+
+/// Lower case for smart-case matching; borrowed when there is nothing to fold (the common, fast path).
+fn fold_case(n: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    use std::borrow::Cow;
+    if n.is_ascii() {
+        return if n.iter().any(u8::is_ascii_uppercase) {
+            Cow::Owned(n.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(n)
+        };
+    }
+    match std::str::from_utf8(n) {
+        Ok(t) => match t.to_lowercase() {
+            l if l.as_bytes() == n => Cow::Borrowed(n),
+            l => Cow::Owned(l.into_bytes()),
+        },
+        Err(_) => Cow::Owned(n.to_ascii_lowercase()), // not UTF-8: ASCII letters only
+    }
+}
+
+/// A pattern names a directory like a stem does: the whole name matches, or the part before one of its dots
+/// (`lab-*` finds `lab-dmz.2`, `l?b` finds `lab.1`), so a pattern and a plain word agree on `<name>.*`.
+pub fn glob_stem(p: &[u8], n: &[u8]) -> bool {
+    glob(p, n) || n.iter().enumerate().any(|(i, &c)| c == b'.' && glob(p, &n[..i]))
 }
 
 /// Names compared decomposed: a letter like á is stored precomposed (NFC: what a terminal sends, Linux, APFS for
@@ -61,25 +128,49 @@ pub fn nfd(s: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     Cow::Owned(o.into_bytes())
 }
 
-/// Glob match with `*` and `?` (like find -name for those two metacharacters).
+/// Bytes of the letter at `s[i..]`: one UTF-8 character with the combining accents after it (so `?` is one
+/// letter also in a decomposed name, and `a` never matches the `a` of `á`); a byte that is not UTF-8 is one letter.
+fn letter(s: &[u8], i: usize) -> usize {
+    let w = match s[i] {
+        0xc2..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf4 => 4,
+        _ => 1,
+    };
+    let mut n = if i + w <= s.len() && s[i + 1..i + w].iter().all(|&c| c & 0xc0 == 0x80) { w } else { 1 };
+    while accent_at(&s[i + n..]) {
+        n += 2;
+    }
+    n
+}
+
+/// Glob match with `*` and `?` (like find -name for those two metacharacters), letter by letter: `?` is one
+/// letter, not one byte. Linear in practice: one backtrack point (the last `*`).
 pub fn glob(p: &[u8], s: &[u8]) -> bool {
     let (mut pi, mut si) = (0, 0);
     let (mut star, mut mark) = (usize::MAX, 0);
     while si < s.len() {
-        if pi < p.len() && (p[pi] == b'?' || (p[pi] != b'*' && p[pi] == s[si])) {
-            pi += 1;
-            si += 1;
-        } else if pi < p.len() && p[pi] == b'*' {
+        let sl = letter(s, si);
+        if pi < p.len() && p[pi] == b'*' {
             star = pi;
             mark = si;
             pi += 1;
-        } else if star != usize::MAX {
-            pi = star + 1;
-            mark += 1;
-            si = mark;
-        } else {
+            continue;
+        }
+        if pi < p.len() {
+            let pl = if p[pi] == b'?' { 1 } else { letter(p, pi) };
+            if p[pi] == b'?' || p[pi..pi + pl] == s[si..si + sl] {
+                pi += pl;
+                si += sl;
+                continue;
+            }
+        }
+        if star == usize::MAX {
             return false;
         }
+        pi = star + 1;
+        mark += letter(s, mark);
+        si = mark;
     }
     while pi < p.len() && p[pi] == b'*' {
         pi += 1;
@@ -89,10 +180,10 @@ pub fn glob(p: &[u8], s: &[u8]) -> bool {
 
 /// What the walk filters on; shared with cache validation so both always agree.
 pub struct Rules<'a> {
-    pub ign: &'a [Vec<u8>],
-    pub uid: Option<u32>, // report only dirs owned by this uid or root
-    pub gids: &'a [u32],  // with uid: a directory above a match may also belong to a member of one of these groups
-    pub dev: Option<u64>, // xdev: device of the root; children on another device are not descended into
+    pub ign: &'a [Vec<u8>], // name globs, and path globs (absolute, `~/` already expanded: see `path_glob`)
+    pub uid: Option<u32>,   // report only dirs owned by this uid or root
+    pub gids: &'a [u32],    // with uid: a directory above a match may also belong to a member of one of these groups
+    pub dev: Option<u64>,   // xdev: device of the root; children on another device are not descended into
 }
 
 /// --xdev: descend only into children on the root's device; unknown device (stat failed) is not entered.
@@ -129,10 +220,36 @@ pub fn chain_ok(root: &Path, p: &Path, r: &Rules, memo: &mut HashMap<PathBuf, bo
     ok
 }
 
-/// A path below `root` is ignored when any of its components matches an ignore glob (as the walk never enters it).
+/// An ignore line holding a `/` is a path glob: an absolute directory (`~/` expanded beforehand) and a glob for
+/// the names in it, `~/.*` -> (`/home/u`, `.*`). Only directories below the search root are ignored by one, so
+/// `cdc ~/.config nvim` still searches the hidden directory it names. None: a name glob.
+pub fn path_glob(g: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut g = g;
+    while g.len() > 1 && g.ends_with(b"/") {
+        g = &g[..g.len() - 1]; // `~/big/` is `~/big`
+    }
+    let i = g.iter().rposition(|&c| c == b'/')?;
+    Some((if i == 0 { &b"/"[..] } else { &g[..i] }, &g[i + 1..]))
+}
+
+/// `~/x` -> `$HOME/x`, for the path globs of the ignore list (the shown list keeps the `~`).
+pub fn expand_home(ign: &[Vec<u8>], home: &[u8]) -> Vec<Vec<u8>> {
+    ign.iter().map(|g| g.strip_prefix(b"~/").map_or_else(|| g.clone(), |r| [home, b"/", r].concat())).collect()
+}
+
+/// A path below `root` is ignored when any of its components matches an ignore glob (as the walk never enters it),
+/// or a path glob matches a directory on its way below `root`.
 pub fn ignored(root: &Path, p: &Path, ign: &[Vec<u8>]) -> bool {
     let rel = p.strip_prefix(root).unwrap_or(p);
     rel.components().any(|c| ign.iter().any(|g| glob(g, c.as_os_str().as_bytes())))
+        || ign.iter().filter_map(|g| path_glob(g)).any(|(d, n)| {
+            let d = Path::new(std::ffi::OsStr::from_bytes(d));
+            d.starts_with(root)
+                && p.strip_prefix(d)
+                    .ok()
+                    .and_then(|r| r.components().next())
+                    .is_some_and(|c| glob(n, c.as_os_str().as_bytes()))
+        })
 }
 
 /// Second mount points of trees reachable elsewhere. macOS: the data volume is firmlinked into / (/Users,
@@ -200,6 +317,14 @@ fn worker(sh: &Shared, m: &Matcher) {
         };
         let mut children = Vec::new();
         let mut local = Vec::new();
+        // path globs whose directory is this one (`~/.*` while reading $HOME): a few byte compares per directory
+        let here: Vec<&[u8]> =
+            sh.r.ign
+                .iter()
+                .filter_map(|g| path_glob(g))
+                .filter(|(d, _)| *d == dir.as_os_str().as_bytes())
+                .map(|(_, n)| n)
+                .collect();
         if let Ok(rd) = std::fs::read_dir(&dir) {
             for e in rd.flatten() {
                 match e.file_type() {
@@ -208,7 +333,7 @@ fn worker(sh: &Shared, m: &Matcher) {
                 }
                 let name = e.file_name();
                 let nb = name.as_bytes();
-                if nb.contains(&b'\n') || sh.r.ign.iter().any(|g| glob(g, nb)) {
+                if nb.contains(&b'\n') || sh.r.ign.iter().any(|g| glob(g, nb)) || here.iter().any(|g| glob(g, nb)) {
                     continue; // a newline would split the path in the line-based cache (SECURITY.md S13)
                 }
                 let path = e.path();
@@ -395,6 +520,38 @@ mod tests {
     }
 
     #[test]
+    fn glob_is_letter_wise() {
+        let (nfc, nfd_) = ("\u{e1}rv\u{ed}z".as_bytes(), "a\u{301}rvi\u{301}z".as_bytes()); // árvíz
+        for n in [nfc, nfd_] {
+            assert!(glob(b"?rv?z", n) && glob(b"*z", n) && !glob(b"??rv?z", n), "{n:?}");
+        }
+        assert!(!glob(b"a*", nfd_) && glob(b"a\xcc\x81*", nfd_)); // `a` is not the `a` of `á`
+        assert!(glob(b"?", b"\xff") && glob(b"?.1", b"\xff.1")); // not UTF-8: a byte is a letter
+        assert!(glob(b"*?", "\u{e1}".as_bytes()) && !glob(b"*??", "\u{e1}".as_bytes()));
+    }
+
+    #[test]
+    fn patterns() {
+        let m = |q: &str, n: &str| Matcher::name(q.as_bytes().to_vec()).is_match(n.as_bytes());
+        assert!(m("*dmz*", "lab-dmz-config") && m("*dmz", "lab-dmz") && !m("*dmz", "lab-dmz-config"));
+        assert!(m("lab-*", "lab-dmz.2") && m("l?b", "lab.1") && !m("l?b", "lab-1")); // a pattern is a stem too
+        assert!(m("*", ".hidden") && m("árv?z", "a\u{301}rvi\u{301}z.1")); // query and name in either form
+        assert!(!m("fo*", "bar") && is_pattern(b"a?") && !is_pattern(b"a.b"));
+    }
+
+    #[test]
+    fn smart_case() {
+        let m = |q: &str, n: &str| Matcher::name(q.as_bytes().to_vec()).is_match(n.as_bytes());
+        assert!(m("dmz", "DMZ") && m("dmz", "Dmz.2") && m("*dmz*", "LAB-DMZ-x") && m("árvíz", "ÁRVÍZ"));
+        assert!(m("Dmz", "Dmz") && !m("Dmz", "dmz") && !m("DMZ", "dmz")); // a capital: exact case
+        assert!(m("\u{e1}rv\u{ed}z", "A\u{301}RVI\u{301}Z")); // decomposed capitals fold too
+        assert!(
+            Matcher::prefix(b"fo".to_vec()).is_match(b"Folder") && !Matcher::prefix(b"Fo".to_vec()).is_match(b"folder")
+        );
+        assert!(matches!(fold_case(b"plain.1"), std::borrow::Cow::Borrowed(_)));
+    }
+
+    #[test]
     fn stem_is_dot_bounded() {
         let m = Matcher::stem(b"folder".to_vec());
         assert!(m.is_match(b"folder") && m.is_match(b"folder.1") && !m.is_match(b"folderly") && !m.is_match(b"folde"));
@@ -468,6 +625,19 @@ mod tests {
         let r = Path::new("/r");
         assert!(ignored(r, Path::new("/r/a/.git/b"), &ign) && ignored(r, Path::new("/r/x.egg-info"), &ign));
         assert!(!ignored(r, Path::new("/r/a/.github"), &ign) && !ignored(r, Path::new("/r/a/b"), &[]));
+    }
+
+    #[test]
+    fn path_globs() {
+        assert_eq!(path_glob(b"/h/u/.*"), Some((&b"/h/u"[..], &b".*"[..])));
+        assert_eq!(path_glob(b"/big/"), Some((&b"/"[..], &b"big"[..])));
+        assert_eq!(path_glob(b".git"), None);
+        let ign = expand_home(&[b"~/.*".to_vec(), b".git".to_vec(), b"/data/big".to_vec()], b"/h/u");
+        assert_eq!(ign[0], b"/h/u/.*");
+        let (p, i) = (Path::new, |root: &str, path: &str| ignored(Path::new(root), Path::new(path), &ign));
+        assert!(i("/h/u", "/h/u/.config/nvim") && i("/", "/h/u/.local") && i("/h", "/h/u/.x/y")); // below the root
+        assert!(!i("/h/u/.config", "/h/u/.config/nvim") && !i("/h/u", "/h/u/a/.config")); // named root; elsewhere
+        assert!(i("/", "/data/big/x") && !i("/", "/data/bigger") && !ignored(p("/"), p("/h/u/.x"), &[]));
     }
 
     #[test]

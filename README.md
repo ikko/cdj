@@ -77,12 +77,16 @@ eval "$(cdc-scan init bash)"   # this shell too; new ones read ~/.bashrc
 
 | Command | Effect |
 |---|---|
-| `cdc <name>` | cd to the newest dir named `<name>` or `<name>.*` below `$CDC_ROOT` (default `$HOME`) |
+| `cdc <name>` | cd to the newest dir named `<name>` or `<name>.*` below `$CDC_ROOT` (default `$HOME`), and print it |
+| `cdc *dmz*` | the same for a pattern (`*`, `?`), matched by cdc, not the shell; `cdc *dmz<TAB>` completes it |
 | `cdc [from] <name>` | search below `from` instead (`.`, `..`, `~/code`, any path) |
 | `cdc -r <name>` | rescan: ignore the cache (finds dirs created since the last lookup) |
 | `cdc -g <name>` | search from the git repository root |
 | `cdc -v ...` | say how the answer was found: from the cache, or by a walk (threads, dirs, time) |
-| `cdc -p ...` | print the directory landed in, like `pwd` (also with `-`, `+`) |
+| `cdc -q ...` · `cdc -s ...` | quiet: do not print the directory · silent: nothing on stderr, only the exit code |
+| `cdc -w ...` | print the directory on stdout instead of going there: `vim "$(cdc -w app)/README"` |
+| `cdc -a ...` | list every match, newest first, with its time; stays where you are (`-r -a`: walk afresh) |
+| `cdc -p ...` | print the directory even with `CDC_PRINT=0` |
 | `cdc -u [...]` | update cdc, then run the rest (see [Update](#update-and-uninstall)) |
 | `cdc` | pick from history and cache with `fzf` |
 | `cdc -` / `cdc +` | back / forward in history (shared by all shells) |
@@ -96,7 +100,9 @@ It works at once, also in shells already open (test `fzf-late`).
 
 Lookups are cached (milliseconds); a miss, or a name not walked for a day, walks the tree in parallel. A new
 sibling of a cached match (`project.3` next to `project.2`) is seen at once. `node_modules`, `.git`, `.venv` and other
-package and build caches are skipped; add your own globs to `~/.cdcignore`. Only directories owned by you or root can
+package and build caches are skipped, and so are the hidden directories of your home (`~/.*`: application state;
+`!~/.*` in `~/.cdcignore` brings them back, `cdc ~/.config nvim` searches one anyway); add your own globs, or paths
+like `~/datasets`, to `~/.cdcignore`. Only directories owned by you or root can
 be the answer, so nobody can plant a newer `build` in a shared tree for you; yours below a colleague's directory
 count when its group is one of your supplementary groups. Ctrl-C leaves you where you were.
 
@@ -106,9 +112,10 @@ count when its group is one of your supplementary groups. Ctrl-C leaves you wher
 | `CDC_XDEV=1` | do not enter other filesystems (NFS, sshfs) |
 | `CDC_TTL` | hours a walk keeps the cache trusted for its name (default 24, `0` = always) |
 | `CDC_ANY_OWNER=1` | accept directories of other users |
-| `CDC_PRINT=1` | always print the directory landed in (as `-p`) |
+| `CDC_PRINT=0` | do not print the directory landed in (as `-q`) |
 
-Switches (`=1`) are off when unset, empty or `0`.
+Switches (`=1`) are off when unset, empty or `0`. A word without capitals matches any case (`dmz` finds `DMZ`).
+In scripts aliases are off, so quote a pattern there: `cdc -s '*dmz*'`.
 
 ## cdc in five lines of bash
 
@@ -127,7 +134,7 @@ cdc() {   # the core of cdc: the newest dir named $1 or $1.* below $HOME
 |---|---|
 | walk all of `~` on every call (cdc's `find` predecessor: 2.5 s) | cache: milliseconds; a miss walks in parallel: 0.2 s ([speed](docs/DETAILS.md#speed)) |
 | enter `node_modules`, `.git`, `.venv`, … | skip package stores and build caches; your globs in `~/.cdcignore` |
-| `$1` is a pattern: `cdc 'a*'` matches `abc` | the name is taken literally: `a*` is a directory called `a*` |
+| `cdc *dmz*` is expanded by the shell first: a file `x-dmz` here takes its place | the pattern reaches cdc as typed; `?` is one letter, also an accented one |
 | anyone's directory can win (`/tmp/build`) | only yours or root's, and not below a stranger's directory (a shared project group makes a colleague's fine) |
 | GNU only; equal times: any order; `cdc café` misses a `café` whose `é` is stored as `e` + accent (macOS copies) | macOS too; equal times: by path; an accented letter matches in both stored forms |
 | that is all | history `-`/`+` across shells, fzf picker, TAB completion, `-g`, `-r`, `-u` |

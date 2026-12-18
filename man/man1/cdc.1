@@ -1,10 +1,13 @@
-.TH CDC 1 2026-11-26 cdc "User Commands"
+.TH CDC 1 2026-12-18 cdc "User Commands"
 .SH NAME
 cdc \- change directory to the Current one: the newest directory with a given name
 .SH SYNOPSIS
 .B cdc
+.RB [ \-p | \-q | \-s ]
+.RB [ \-w | \-a ]
+.RB [ \-v ]
 .RI [ from ]
-.I name
+.IR name | pattern
 .br
 .B cdc \-r
 .RI [ from ]
@@ -14,7 +17,7 @@ cdc \- change directory to the Current one: the newest directory with a given na
 .I name
 .br
 .B cdc
-.RB [ \-p ]
+.RB [ \-q | \-s ]
 .RB [ \- | + ]
 .br
 .B cdc \-u
@@ -40,7 +43,14 @@ else
 named
 .I name
 or
-.IR name.* .
+.IR name.* ,
+or matching a
+.I pattern
+with
+.B *
+and
+.BR ? ,
+and prints it on stderr.
 It needs no training: it finds what exists, not where you went.
 Lookups are answered from a cache; a miss walks the tree in parallel and caches its newest 100 matches.
 .PP
@@ -68,6 +78,9 @@ the newest directory named project or project.* below $HOME
 .B cdc folder.1
 exactly folder.1
 .TP
+.B cdc *dmz*
+the newest directory with dmz in its name, such as lab\-dmz\-config; the shell does not expand the pattern
+.TP
 .B cdc . build
 below the current directory
 .TP
@@ -90,6 +103,12 @@ from history and cache
 .TP
 .B cdc pro<TAB>
 complete directory names
+.TP
+.B cdc *dmz<TAB>
+complete names matching a pattern
+.TP
+.B vim """$(cdc \-w app)/README"""
+use the path without changing to it
 .SH OPTIONS
 .TP
 .B \-r
@@ -103,14 +122,36 @@ search from the git repository root; takes no
 say how the answer was found, on stderr: from the cache (cached matches, age of the last walk)
 or by a walk (threads, idle cores, directories, time)
 .TP
-.B \-p
-print the directory landed in, like
+.BR \-q ,\  \-\-quiet
+do not print the directory landed in.
+By default it is printed, like
 .BR pwd (1),
-on stderr (also with \- and +; not after the
+on stderr, also after \- and + (not after the
 .B fzf
 picker);
-.B CDC_PRINT=1
-makes it the default
+.B CDC_PRINT=0
+turns that off
+.TP
+.B \-p
+print the directory landed in, also when
+.B CDC_PRINT=0
+.TP
+.BR \-s ,\  \-\-silent
+nothing on stderr: no path, progress line,
+.B \-v
+summary or error message; only the exit status tells.
+Wins over
+.BR \-p ,\  \-v
+.TP
+.BR \-w ,\  \-\-where
+print the directory on stdout instead of changing to it; not logged in the history
+.TP
+.BR \-a ,\  \-\-all
+list every match, newest first, with its mtime, and stay; the first line is where
+.B cdc
+would go. From the cache when it answers, else from the walk; with
+.B \-r
+always a fresh walk
 .TP
 .BI \-u " \fR[\fPargs\fR]\fP"
 update cdc from where
@@ -150,11 +191,21 @@ full reference
 .B \-\-
 end of options, for a name starting with \-
 .SH MATCHING
-.I name
-is literal.
 .I name.*
-matches at the dot boundary.
-Matching is case\-sensitive, also on macOS.
+matches at the dot boundary: folder never matches folderly.
+A word with
+.B *
+(any letters) or
+.B ?
+(one letter) is a pattern, matched by cdc against the whole name or the part before a dot
+(lab\-* finds lab\-dmz.2).
+The glue's alias
+.RB ( "set \-f"
+in bash,
+.B noglob
+in zsh) passes it unexpanded; aliases do not apply in scripts, so quote it there.
+A directory whose name holds * or ? is reached through the pattern that matches it.
+Smart case: a word without capitals matches any case, one with a capital only that case.
 Accented Latin letters (U+00C0\(enU+017F) match in either Unicode form,
 precomposed (what a terminal sends) or decomposed (letter + combining accent, as on HFS+ copies).
 The newest mtime wins; equal mtimes go to the bytewise smaller path.
@@ -178,12 +229,24 @@ Vanished, ignored and foreign entries are purged when a lookup touches them.
 Ignored directories are neither entered nor offered.
 Built in: VCS metadata, package stores, build caches and toolchain homes of the common languages
 (node_modules, .venv, .cargo, .gradle, ...; see
-.BR "cdc \-i" ).
+.BR "cdc \-i" ),
+the session stores of coding agents (.claude, .codex), and
+.BR ~/.* :
+the hidden directories of $HOME (on macOS also
+.BR ~/Library ).
 In the ignore file: one glob per line
 .RB ( *
 and
 .BR ? ,
-matched against a single name), # comments, !glob drops a built\-in.
+matched against a single name), # comments, !glob drops a built\-in
+.RB ( !~/.* ).
+A line with a / is a path glob,
+.B ~/big
+or
+.BR /data/old* :
+those directories only, and only below the search root, so
+.B cdc ~/.config nvim
+still searches a hidden directory it is given.
 .SH ENVIRONMENT
 .TP
 .B CDC_ROOT
@@ -201,9 +264,10 @@ accept directories owned by other users
 stay on the search root's filesystem: other mounts are not entered (their mount points can still match);
 recommended when slow or flaky network mounts live below the root
 .TP
-.B CDC_PRINT=1
-print the directory landed in after every lookup and history step (as
-.BR \-p )
+.B CDC_PRINT=0
+do not print the directory landed in (as
+.BR \-q );
+any other value, or unset: print
 .TP
 .B CDC_TTL
 hours a walk keeps the cache trusted for its name (default 24; 0 = always)
@@ -212,7 +276,7 @@ hours a walk keeps the cache trusted for its name (default 24; 0 = always)
 override the files below
 .PP
 Switches
-.RB ( CDC_ANY_OWNER ,\  CDC_XDEV ,\  CDC_PRINT )
+.RB ( CDC_ANY_OWNER ,\  CDC_XDEV )
 are off when unset, empty or 0.
 .SH FILES
 .TP

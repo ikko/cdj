@@ -22,13 +22,17 @@ done; unset _CDC_MAN
 
 _cdc() { CDC_PWD=$PWD CDC_TS=${_CDC_TS-} command "$_CDC_SCAN" "$@"; }
 
+_cdc_noglob_end() { [[ ${_CDC_F-f} == *f* ]] || set +f; unset _CDC_F; }   # undo the alias's `set -f`
+
 _cdc_prompt() { # PROMPT_COMMAND hook: log directory changes made by plain `cd` (cdc sets _CDC_LAST itself)
+  [ -z "${_CDC_F+x}" ] || _cdc_noglob_end   # `cdc … | x` ran cdc in a subshell: globbing is still off here
   [ "$PWD" = "$_CDC_LAST" ] && return 0
   _CDC_LAST=$PWD; _CDC_TS=; _cdc hist-add "$PWD"
 }
 
-function cdc {   # `function` form: an existing `alias cdc` would otherwise expand here and break sourcing
-  local o m s p
+function cdc {   # `function` form: the `alias cdc` below would otherwise expand here and break sourcing
+  _cdc_noglob_end   # the arguments arrived unexpanded (`*dmz*` is cdc's pattern); globbing is back for the body
+  local o m s p w=
   case $1 in
     -h|--help) _cdc help; return;;
     -l) _cdc list "${@:2}"; return;;
@@ -44,7 +48,10 @@ function cdc {   # `function` form: an existing `alias cdc` would otherwise expa
     p=$(_cdc pick | fzf --height=40% --reverse --prompt='cdc> ') && [ -n "$p" ] || return 1
     cd -- "$p" && _cdc hist-add "$PWD" && _CDC_LAST=$PWD && _CDC_TS=; return
   fi
+  for p; do case $p in -w|--where) w=1;; -a|--all) w=a; break;; --) break;; -?*) ;; *) break;; esac; done
   o=$(_cdc go "$@") || return   # "<cursor>\t<dir>"; Ctrl-C here leaves $PWD untouched
+  [ "$w" != a ] || { while IFS=$'\t' read -r s p; do printf '%(%F %R)T  %s\n' "$s" "$p"; done <<<"$o"; return; }
+  [ -z "$w" ] || { printf '%s\n' "${o#*$'\t'}"; return; }   # -w: where, not there
   cd -- "${o#*$'\t'}" || return
   _CDC_TS=${o%%$'\t'*}; _CDC_LAST=$PWD
 }
@@ -59,6 +66,9 @@ _cdc_complete() {
   while IFS= read -r n; do [ -n "$n" ] && COMPREPLY+=("$(printf '%q' "$n")"); done <<<"$out"
 }
 complete -F _cdc_complete cdc
+# `cdc *dmz*` reaches cdc as typed: globbing is off for the arguments, back on in the function (or at the next
+# prompt, if cdc ran in a subshell). Recorded ($-) so a user's own `set -f` stays. Aliases expand only interactively.
+alias cdc='_CDC_F=$-; set -f; cdc'
 
 if [[ $- == *i* ]]; then   # interactive: log plain `cd` too (idempotent registration)
   if [[ ${PROMPT_COMMAND@a} == *a* ]]; then

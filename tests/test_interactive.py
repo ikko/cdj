@@ -79,6 +79,25 @@ def run(sh):
         os.write(fd, b'\necho "PWD=<$PWD>"\n')
         out = read_until(fd, b"bar.2>\r\n").decode(errors="replace")
         check(f"{sh}:tab-completes", f"PWD=<{os.path.join(home, 'p', 'bar.2')}>" in out, True)
+        # a pattern is cdc's: the file start/xbar.2 matches *ar.2 too, the alias keeps the shell from expanding it,
+        # and globbing works again right after
+        open(os.path.join(start, "xbar.2"), "w").close()
+        os.write(fd, f"cd '{start}'; cdc *ar.2; echo \"PWD=<$PWD>\"; cd '{start}'; printf 'G=%s\\n' *ar.2\n".encode())
+        out = read_until(fd, b"G=xbar.2\r\n").decode(errors="replace")
+        check(f"{sh}:pattern-unexpanded", f"PWD=<{os.path.join(home, 'p', 'bar.2')}>" in out, True)
+        check(f"{sh}:glob-restored", "G=xbar.2" in out, True)
+        # TAB on a pattern: `*ar.2` -> `*ar.2*` -> the one match bar.2 replaces the word; the file xbar.2 here must
+        # not take its place (zsh's default TAB expands a glob first)
+        os.write(fd, b"cdc *ar.2\t")
+        time.sleep(0.5)
+        os.write(fd, b'\necho "PWD=<$PWD>"\n')
+        out = read_until(fd, b"bar.2>\r\n").decode(errors="replace")
+        check(f"{sh}:tab-pattern-not-expanded", f"PWD=<{os.path.join(home, 'p', 'bar.2')}>" in out, True)
+        os.write(fd, b"cdc *oo\t")
+        time.sleep(0.5)
+        os.write(fd, b'\necho "PWD=<$PWD>"\n')
+        out = read_until(fd, b"foo.1>\r\n").decode(errors="replace")
+        check(f"{sh}:tab-pattern", f"PWD=<{os.path.join(home, 'p', 'foo.1')}>" in out, True)
         os.write(fd, b"exit\n")
         read_until(fd, b"\0")  # until EOF: macOS holds the shell until its output has been read
         os.waitpid(pid, 0)

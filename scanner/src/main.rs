@@ -6,10 +6,12 @@
 //!   cdc-scan init bash|zsh   the glue itself, for `eval "$(cdc-scan init bash)"` (packages, cargo)
 //!   cdc-scan --version
 //! Raw walk (benchmarks, tests): prints NUL-terminated absolute paths (basenames with --names), newest mtime first.
-//!   cdc-scan --root DIR (--stem NAME | --prefix P) [--ignore GLOB]... [--uid N] [--xdev] [--names]
+//!   cdc-scan --root DIR (--stem NAME | --prefix P | --glob PAT) [--ignore GLOB]... [--uid N] [--xdev] [--names]
 //!            [--limit N] [--threads N] [--quiet] [-v]
 //! --stem NAME  : directory name == NAME or NAME.*      --prefix P : name starts with P
-//! --ignore GLOB: skip (and do not descend into) names matching GLOB; `*` and `?` only.
+//! --glob PAT   : `*` / `?` pattern, as `cdc <pattern>`  (all three: smart case, a query without capitals folds)
+//! --ignore GLOB: skip (and do not descend into) names matching GLOB; `*` and `?` only. With a `/`: a path glob,
+//!                `/dir/GLOB` or `~/GLOB` (names in that directory only, below the root).
 //! --uid N      : only report directories owned by uid N or by root (others are still descended into).
 //! --xdev       : do not descend into other filesystems (mount points themselves can still match), like find -xdev.
 
@@ -64,6 +66,7 @@ fn raw_walk(args: Vec<OsString>) {
             "--root" => root = Some(PathBuf::from(val())),
             "--stem" => matcher = Some(Matcher::stem(val().into_vec())),
             "--prefix" => matcher = Some(Matcher::prefix(val().into_vec())),
+            "--glob" => matcher = Some(Matcher::glob(val().into_vec())),
             "--ignore" => ign.push(val().into_vec()),
             "--limit" => limit = val().to_str().and_then(|s| s.parse().ok()).unwrap_or_else(|| die("bad --limit")),
             "--threads" => {
@@ -82,8 +85,10 @@ fn raw_walk(args: Vec<OsString>) {
         }
     }
     let root = root.unwrap_or_else(|| die("--root required"));
-    let matcher = matcher.unwrap_or_else(|| die("--stem or --prefix required"));
+    let matcher = matcher.unwrap_or_else(|| die("--stem, --prefix or --glob required"));
     let dev = if xdev { std::fs::metadata(&root).ok().map(|m| m.dev()) } else { None };
+    let home = std::env::var_os("HOME").unwrap_or_default();
+    let ign = walk::expand_home(&ign, home.as_bytes());
     let rules = Rules { ign: &ign, uid, gids: &[], dev };
     let hits = walk::walk(&root, &matcher, &rules, &walk::Opts { threads, quiet, verbose });
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());

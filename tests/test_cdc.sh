@@ -24,7 +24,8 @@ suite() { # $1 = shell
   B=$1
   case $B in bash) X=(bash --norc --noprofile); G=$SRC/shell/cdc.bash;; zsh) X=(zsh -f); G=$SRC/shell/cdc.zsh;; esac
   export G T C; T=$(mktemp -d); C=$(mktemp -d); DIRS+=("$T" "$C")
-  unset CDC_ROOT CDC_TTL; export HOME=$T CDC_CACHE=$C/dirs CDC_HISTORY=$C/hist CDC_IGNORE=$C/ignore CDC_WALKS=$C/walks
+  unset CDC_ROOT CDC_TTL; export CDC_PRINT=0   # quiet runs; the default (print) is tested on its own
+  export HOME=$T CDC_CACHE=$C/dirs CDC_HISTORY=$C/hist CDC_IGNORE=$C/ignore CDC_WALKS=$C/walks
   mkdir -p "$T/a/folder.1" "$T/b/folder.2" "$T/.git/folder.9" "$T/sp ace/folder.3" "$T/x/folderly" \
            "$T/backup_of_x/folder.5" "$T/y/folder.7.egg-info" "$T/z/folder.8.bak"
   touch -d '2026-01-01' "$T/a/folder.1"; touch -d '2026-02-01' "$T/b/folder.2"
@@ -39,7 +40,17 @@ suite() { # $1 = shell
   check ignored       ""         folder.5
   check ignored-glob  ""         folder.7.egg-info
   check space         "sp ace/folder.3" folder.3
-  check glob-literal  ""         'fo*'
+  # patterns: `*` / `?` matched by cdc (whole name or the part before a dot); smart case
+  check pattern       b/folder.2 '*lder'      # folder.2 newer than folder.1; folderly does not end in `lder`
+  check pattern-any   x/folderly 'fo*'        # the newest of folder.1 folder.2 folder.3 folderly
+  check pattern-q     a/folder.1 'f?lder.1'
+  check pattern-none  ""         '*zzz*'
+  check pattern-ign   ""         '*.egg-info'  # ignored names stay ignored
+  mkdir -p "$T/cs/Casey.1"
+  check case-folds    cs/Casey.1 casey
+  check case-exact    cs/Casey.1 Casey
+  check case-capital  ""         CASEY
+  rm -r "$T/cs"
   check no-prefix     ""         folder.      # must not match folderly
   check no-arg        ""
   # cache
@@ -116,7 +127,7 @@ suite() { # $1 = shell
   assert hook "$(run 'cd "$T/a"; _cdc_prompt; cd "$T/x"; _cdc_prompt; _cdc_prompt; cdc - >/dev/null; _cdc_prompt; echo ok')" ok
   assert hook-logs "$(( $(wc -l <"$CDC_HISTORY") - n0 ))" 2
   assert hook-entry "$(tail -n1 "$CDC_HISTORY" | cut -f2)" "$T/x"
-  assert history-show "$(run 'cdc -H 2' | grep -c "^[ >] [0-9-]* [0-9:]*  $T/")" 2
+  assert history-show "$(run 'cdc -H 2 2>/dev/null' | grep -c "^[ >] [0-9-]* [0-9:]*  $T/")" 2
   assert history-cursor "$(run 'cdc - >/dev/null; cdc -H 50' | grep -c '^>')" 1
   # n is a count: older lines left out -> a header on stderr; a non-number warns and shows the default
   assert history-header "$(run 'cdc -H 2' 2>&1 >/dev/null | grep -c '^cdc: the last 2 of [0-9]* history entries')" 1
@@ -148,7 +159,7 @@ suite() { # $1 = shell
   mkdir -p "$T/np/tie.9" "$T/real/linked.1"; ln -s "$T/real/linked.1" "$T/s1/linked.2"
   nonutf=; mkdir -p "$T/$(printf '\xff')/nonutf.1" 2>/dev/null && nonutf=1
   touch -d 2026-09-01 "$T/np/tie.9"; chmod 000 "$T/np"
-  assert eacces-quiet "$(run 'cd "$T"; cdc -r tie 2>&1 >/dev/null; echo "$? $PWD"')" "0 $T/t1/tie"
+  assert eacces-quiet "$(run 'cd "$T"; cdc -q -r tie 2>&1 >/dev/null; echo "$? $PWD"')" "0 $T/t1/tie"
   if [ -n "$nonutf" ]; then check nonutf-walk "$(printf '\xff')/nonutf.1" -r nonutf
     check nonutf-cache "$(printf '\xff')/nonutf.1" nonutf; else echo "note: no non-UTF-8 names on this FS: nonutf tests skipped"; fi
   check symlink-not-followed real/linked.1 -r linked
@@ -159,7 +170,7 @@ suite() { # $1 = shell
   chmod 755 "$T/np"; rm -rf "${T:?}/np" "$T/real" "${T:?}/$(printf '\xff')" "$T/s1" "$T/s2" "$T/t1" "$T/t2"
   # a directory name carrying an escape sequence is shown quoted, never raw, in -l and -H (SECURITY.md S5)
   e=$'evil.\e]0;pwned\a'; mkdir -p "$T/$e"; check esc-reachable "$e" -r evil
-  assert esc-list "$(run 'cdc -l evil' | grep -c $'\e')" 0; assert esc-hist "$(run 'cdc -H 1' | grep -c $'\e')" 0
+  assert esc-list "$(run 'cdc -l evil' | grep -c $'\e')" 0; assert esc-hist "$(run 'cdc -H 1 2>/dev/null' | grep -c $'\e')" 0
   assert esc-list-quoted "$(run 'cdc -l evil')" "$(printf '%q' "$T/$e")"
   # the timestamp field of a history line is printed as a number, whatever the file holds
   cp "$CDC_HISTORY" "$T/.hk"; printf '17\e]0;pwned\a000000\t%s\n' "$T" >>"$CDC_HISTORY"
@@ -182,13 +193,36 @@ suite() { # $1 = shell
   else echo "note: no separate /dev/shm mount: xdev tests skipped"; fi
   assert verbose "$(run 'cd "$T"; cdc -r -v folder.1 2>&1 >/dev/null' | grep -c '^cdc-scan: ')" 1
   assert verbose-cache "$(run 'cd "$T"; cdc -v folder.1 2>&1 >/dev/null' | grep -c '^cdc-scan: cache, ')" 1   # no walk ran
-  # -p / CDC_PRINT: the dir landed in on stderr, like pwd; off by default and for CDC_PRINT=0
-  assert print-off   "$(run 'cd "$T"; cdc folder.1 2>&1')" ""
-  assert print-flag  "$(run 'cd "$T"; cdc -p folder.1 2>&1; echo "$PWD"' | paste -sd'|')" "$T/a/folder.1|$T/a/folder.1"
-  assert print-env   "$(CDC_PRINT=1 run 'cd "$T"; cdc folder.1 2>&1')" "$T/a/folder.1"
-  assert print-env-0 "$(CDC_PRINT=0 run 'cd "$T"; cdc folder.1 2>&1')" ""
-  r=$(run 'cd "$T"; cdc folder.2 >/dev/null; cdc -p - 2>&1; echo "$? $PWD"')
+  # the dir landed in goes to stderr, like pwd: by default; -q / CDC_PRINT=0 not; -p anyway; -s nothing at all
+  assert print-default "$(env -u CDC_PRINT "${X[@]}" -c '. "$G"; cd "$T"; cdc folder.1 2>&1; echo "$PWD"' | paste -sd'|')" "$T/a/folder.1|$T/a/folder.1"
+  assert print-env-0   "$(CDC_PRINT=0 run 'cd "$T"; cdc folder.1 2>&1')" ""
+  assert print-flag    "$(CDC_PRINT=0 run 'cd "$T"; cdc -p folder.1 2>&1')" "$T/a/folder.1"
+  assert quiet         "$(CDC_PRINT=1 run 'cd "$T"; cdc -q folder.1 2>&1; cdc --quiet folder.2 2>&1; echo "$PWD"')" "$T/b/folder.2"
+  assert silent        "$(run 'cd "$T"; cdc -s -r -v folder.1 2>&1; cdc -s nope 2>&1; echo "$?"; cdc --silent -x 2>&1
+      echo "$?"; cdc -g -s x 2>&1; echo "$? $PWD"' | paste -sd'|')" "1|2|2 $T/a/folder.1"
+  assert silent-p-loses "$(run 'cd "$T"; cdc -p -s folder.1 2>&1')" ""
+  n0=$(wc -l <"$CDC_HISTORY")   # -w: where, not there; stdout, not logged, not printed twice
+  assert where "$(run 'cd "$T"; cdc -w folder.1 2>&1; cdc --where -r -q folder.2; echo "$PWD"' | paste -sd'|')" \
+    "$T/a/folder.1|$T/b/folder.2|$T"
+  assert where-not-logged "$(wc -l <"$CDC_HISTORY")" "$n0"
+  mkdir -p "$T/al/all.1" "$T/al/all.2"; TZ=UTC touch -d '2026-01-01 10:00' "$T/al/all.1"; TZ=UTC touch -d '2026-01-02 11:00' "$T/al/all.2"
+  n0=$(wc -l <"$CDC_HISTORY")   # -a: every match newest first with its mtime; stays, not logged
+  assert all "$(TZ=UTC run 'cd "$T"; cdc -a all; cdc --all -r all | wc -l; echo "$PWD"' | paste -sd'|')" \
+    "2026-01-02 11:00  $T/al/all.2|2026-01-01 10:00  $T/al/all.1|2|$T"
+  assert all-not-logged "$(wc -l <"$CDC_HISTORY")" "$n0"
+  assert all-not-nav "$(at "$T" -a -)" "2 $T"; rm -r "$T/al"
+  assert where-fails "$(run 'cd "$T"; cdc -w nope 2>/dev/null; echo "$?"')" 1
+  r=$(CDC_PRINT=1 run 'cd "$T"; cdc -q folder.2; cdc - 2>&1; echo "$? $PWD"')
   assert print-nav   "${r#*$'\n'}" "0 ${r%%$'\n'*}"
+  assert quiet-nav   "$(CDC_PRINT=1 run 'cd "$T"; cdc -q folder.2; cdc -q - 2>&1; echo "$?"')" 0
+  # interactive use: the glue's alias keeps the shell from expanding a pattern (*lder.2 would match the file
+  # xlder.2), and globbing is back afterwards, also after `cdc … | cat` (a subshell: the prompt hook restores it).
+  # eval: an alias applies to lines parsed after it is defined (zsh -c parses the whole string at once)
+  : >"$T/xlder.2"; pre=:; [ "$B" = zsh ] || pre='shopt -s expand_aliases'
+  assert alias-noglob "$(run "$pre"'; eval "cd \"\$T\"; cdc *lder.2; echo \$PWD; cd \"\$T\"; echo *lder.2
+    cdc -w *lder.2 | cat; _cdc_prompt; echo *lder.2"' | paste -sd'|')" "$T/b/folder.2|xlder.2|$T/b/folder.2|xlder.2"
+  [ "$B" = zsh ] || assert alias-keeps-own-noglob "$(run "$pre"'; set -f; eval "cdc folder.1"; echo "$-" | grep -c f')" 1
+  rm "$T/xlder.2"
   assert flags-then-nav "$(run 'cd "$T"; cdc folder.2 >/dev/null; cdc -v - >/dev/null 2>&1; echo $?')" 0   # was: a dir named '-'
   assert nav-no-rescan  "$(at "$T" -r -)" "2 $T"
   # picker (fzf stub on PATH: takes the first candidate; a vanished newest history entry must not be offered)
@@ -213,15 +247,30 @@ suite() { # $1 = shell
   assert unignore "$(run 'cdc -i' | grep -cxF .gradle)" 0
   check unignored      j/.gradle/folder.6 -r folder.6
   : >"$CDC_IGNORE"; rm -rf "$T/j" "$T/e"
+  # hidden dirs of $HOME (built-in ~/.*) and agent session stores (.claude anywhere) are skipped; a <from> inside
+  # one is searched; a path glob of one's own prunes one tree; !~/.* drops the built-in
+  mkdir -p "$T/.hid/hidn.1" "$T/w/.claude/hidn.2" "$T/big/hidn.3"
+  touch -d 2026-07-01 "$T/.hid/hidn.1"; touch -d 2026-07-02 "$T/w/.claude/hidn.2"; touch -d 2026-06-01 "$T/big/hidn.3"
+  # shellcheck disable=SC2088  # a literal ~ is what the ignore file holds
+  assert ignores-home "$(run 'cdc -i' | grep -cxF -e '~/.*' -e .claude -e .codex)" 3
+  check hidden-skipped   big/hidn.3 -r hidn
+  assert hidden-from     "$(at "$T" "$T/.hid" hidn)" "0 $T/.hid/hidn.1"
+  check hidden-cache     big/hidn.3 hidn               # the cached .hid match is not the answer from $HOME
+  # shellcheck disable=SC2088
+  printf '~/big/\n' >"$CDC_IGNORE"; check path-ignore "" -r hidn
+  printf '!~/.*\n' >"$CDC_IGNORE";  check hidden-unignored .hid/hidn.1 -r hidn   # .claude stays ignored
+  : >"$CDC_IGNORE"; rm -rf "$T/.hid" "$T/w" "$T/big"
   H=$(run 'cdc -h')
   grep -q 'fzf' <<<"$H" || { echo "FAIL[$B] help lacks fzf"; fail=1; }
-  for o in -r -g -v -p -u -l -H -i -h -- '+' '[from]'; do grep -qF -- "cdc $o" <<<"$H" || { echo "FAIL[$B] help lacks $o"; fail=1; }; done
+  for o in -r -g -v -p -q -s -w -a -u -l -H -i -h -- '+' '[from]' '--quiet' '--silent' '--where' '--all'; do
+    grep -qF -- "$o" <<<"$H" || { echo "FAIL[$B] help lacks $o"; fail=1; }; done
   grep -qF CDC_ROOT <<<"$H" || { echo "FAIL[$B] help lacks CDC_ROOT"; fail=1; }
   # shell completion through the glue (bash: COMP_WORDS; zsh's completion system needs a terminal: core tested below)
   if [ "$B" = bash ]; then
     assert complete-glue "$(run 'cd "$T"; COMP_WORDS=(cdc fold); COMP_CWORD=1; _cdc_complete; printf "%s\n" "${COMPREPLY[@]}"' | LC_ALL=C sort | paste -sd' ')" \
       "folder.1 folder.2 folder.3 folder.8 folderly"
     assert complete-path-space "$(run 'cd "$T"; COMP_WORDS=(cdc ./sp); COMP_CWORD=1; _cdc_complete; echo "${#COMPREPLY[@]}:${COMPREPLY[0]}"')" "1:./sp ace"
+    assert complete-pattern "$(run 'cd "$T"; COMP_WORDS=(cdc "*lder.2"); COMP_CWORD=1; _cdc_complete; printf "%s\n" "${COMPREPLY[@]}"')" "folder.2"
     mkdir "$T/b/sp ace.9"; assert complete-quoted "$(run 'cd "$T"; COMP_WORDS=(cdc "sp a"); COMP_CWORD=1; _cdc_complete; echo "${COMPREPLY[0]}"')" 'sp\ ace.9'; rmdir "$T/b/sp ace.9"
   fi
 }
@@ -234,17 +283,19 @@ else echo "note: zsh not installed, only the bash glue was tested (tests/e2e/run
 # shell-independent: the documented surface, completion in the engine, the raw walk
 B=core; T=$(mktemp -d); DIRS+=("$T"); export HOME=$T CDC_CACHE=$T/.c CDC_HISTORY=$T/.h CDC_IGNORE=$T/.i
 mkdir -p "$T/a/folder.1" "$T/b/folder.2" "$T/x/folderly" "$T/repo/other/folder.8"; git init -q "$T/repo"
-for o in -r -g -v -p -u -l -H -i -h -- '+' '[from]'; do grep -qF -- "cdc $o" "$SRC/README.md" || { echo "FAIL[$B] README lacks $o"; fail=1; }; done
+for o in -r -g -v -p -q -s -w -a -u -l -H -i -h -- '+' '[from]'; do grep -qF -- "cdc $o" "$SRC/README.md" || { echo "FAIL[$B] README lacks $o"; fail=1; }; done
 for v in CDC_ROOT CDC_PRINT; do grep -qF $v "$SRC/README.md" || { echo "FAIL[$B] README lacks $v"; fail=1; }; done
 # man page: every option and variable of `cdc -h` is in a .B* line (troff escapes stripped); groff lint if present
 M=$(sed 's/\\-/-/g; s/\\f[BIRP]//g; s/\\ / /g' "$SRC/man/man1/cdc.1" | grep '^\.B')
-for o in -r -g -v -p -u -l -H -i -h -- + CDC_ROOT CDC_SCAN CDC_ANY_OWNER CDC_CACHE CDC_HISTORY CDC_IGNORE CDC_XDEV CDC_TTL CDC_WALKS CDC_PRINT; do
+for o in -r -g -v -p -q -s -w -a --quiet --silent --where --all -u -l -H -i -h -- + CDC_ROOT CDC_SCAN CDC_ANY_OWNER CDC_CACHE CDC_HISTORY CDC_IGNORE CDC_XDEV CDC_TTL CDC_WALKS CDC_PRINT; do
   grep -qwF -- "$o" <<<"$M" || { echo "FAIL[$B] man lacks $o"; fail=1; }; done
 if command -v groff >/dev/null; then assert man-lint "$(groff -man -ww -z "$SRC/man/man1/cdc.1" 2>&1)" ""; fi
 "$SCAN" go folder.1 >/dev/null 2>&1   # fill the cache
 assert complete-prefix "$(complete_core fold)" "folder.1 folder.2 folder.8 folderly"
 assert complete-exact  "$(complete_core folder.2)" 'folder.2'
-assert complete-flag   "$(complete_core -)" "-- --help -H -g -h -i -l -p -r -u -v"
+assert complete-flag   "$(complete_core -)" "-- --all --help --quiet --silent --where -H -a -g -h -i -l -p -q -r -s -u -v -w"
+assert complete-pattern "$(complete_core '*lder.')" "folder.1 folder.2 folder.8"
+assert complete-smart-case "$(mkdir -p "$T/F/FOLDX"; complete_core foldx; rm -r "$T/F")" "FOLDX"
 assert complete-after-flag "$(complete_core -r folder.2)" "folder.2"
 assert complete-empty-cached "$(complete_core "")" "folder.1"
 assert complete-env-root "$(CDC_ROOT=$T/b complete_core fold)" "folder.2"

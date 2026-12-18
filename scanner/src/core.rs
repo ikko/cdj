@@ -20,10 +20,16 @@ pub const HIST_MAX: usize = 2000;
 pub const HIST_KEEP: usize = 1000;
 pub const WALKS_MAX: usize = 1000; // walk records kept (one per root + name)
 pub const WALK_KEEP: usize = 100; // newest matches of one walk that enter the cache: `lib` must not evict everything
-const USAGE: &str = "usage: cdc [-r] [-v] [-p] [<from> | -g] <name|stem> | cdc [-p] - | + | -u | -l | -H | -i | -h";
-const OPTIONS: &[&str] = &["-r", "-g", "-v", "-p", "-u", "-l", "-H", "-i", "-h", "--help", "--"];
+const USAGE: &str =
+    "usage: cdc [-r] [-v] [-p|-q|-s] [-w|-a] [<from> | -g] <name|pattern> | cdc [-q|-s] - | + | -u | -l | -H | -i | -h";
+const OPTIONS: &[&str] = &[
+    "-r", "-g", "-v", "-p", "-q", "-s", "-w", "-a", "-u", "-l", "-H", "-i", "-h", "--quiet", "--silent", "--where",
+    "--all", "--help", "--",
+];
 
-/// Built-in ignores: VCS metadata, package stores, build caches and toolchain homes whose NAME is unambiguous.
+/// Built-in ignores: VCS metadata, package stores, build caches and toolchain homes whose NAME is unambiguous; the
+/// session stores of coding agents (.claude/projects/-home-u-code-app mirrors every project's path: a newer double
+/// for any `*app*`); `~/.*`, the hidden directories of $HOME (application state: fd skips every hidden one).
 /// Generic names (target build dist vendor deps out bin pkg go) are left out: users cd into those.
 const BUILTIN_IGNORES: &str = "
 .git .hg .svn .bzr
@@ -44,20 +50,29 @@ _opam .opam
 .julia
 .ccache CMakeFiles
 .terraform .direnv .vagrant .asdf
+.claude .codex
+~/.*
 ";
+/// macOS: ~/Library is application state too, and most of a home's directories (81% on the test Mac).
+const BUILTIN_IGNORES_OS: &str = if cfg!(target_os = "macos") { "~/Library" } else { "" };
 
 pub const HELP: &str = r#"cdc – change directory to the Current one (shell function + cdc-scan; bash and zsh). man cdc
 
 USAGE
-  cdc [from] <name|stem>   cd to the NEWEST (by mtime) directory below <from> named <name> or <name>.*
+  cdc [from] <name>    cd to the NEWEST (by mtime) directory below <from> named <name> or <name>.*, and print it
                          <from> is an existing directory (default $CDC_ROOT, else $HOME):  cdc . folder = below $PWD,
                          cdc ~/code app, cdc .. x.   cdc folder.1 -> .../folder.1   cdc folder -> .../folder.2 (newest)
-  cdc -g <name|stem>   search from the [g]it repository root (takes no <from>)
-  cdc -r [from] <name|stem>  RESCAN: drop cached matches below the search root, walk the tree again, refresh the cache
+  cdc [from] <pattern> the same with * (any letters) and ? (one letter), matched by cdc, not the shell:
+                         cdc *dmz* -> .../lab-dmz-config.   In scripts (no alias there) quote it: cdc '*dmz*'
+  cdc -g <name>        search from the [g]it repository root (takes no <from>)
+  cdc -r [from] <name> RESCAN: drop cached matches below the search root, walk the tree again, refresh the cache
   cdc -v ...           say how the answer was found, on stderr: from the cache (matches, last walk) or by a walk
                          (threads, idle cores, dirs, time)
-  cdc -p ...           print the directory landed in, like pwd (on stderr); CDC_PRINT=1 makes it the default.
-                         Also with - and +; the fzf picker stays silent (-r -g -v -p combine: cdc -r -g src)
+  cdc -q, --quiet ...  do not print the directory landed in (CDC_PRINT=0: never; cdc -p ...: print anyway)
+  cdc -s, --silent ... nothing on stderr: no path, progress, -v summary or error; the exit code tells
+  cdc -w, --where ...  print the directory on stdout instead of changing to it (not logged): vim "$(cdc -w app)/x"
+  cdc -a, --all ...    list every match, newest first, with its mtime; stays here (the first line is where cdc goes)
+                         Options combine (cdc -r -g -q src) and apply to - and + too; the fzf picker stays silent
   cdc -u [args]        update cdc from where install.sh installed it (git or the GitHub release), load it in this
                          shell, then run 'cdc args' if given. Rerunning install.sh does the same: it updates in place.
                          A package updates with its manager
@@ -68,8 +83,9 @@ USAGE
                          A header says when older lines are left out
   cdc -i               list the active ignore globs
   cdc -h, --help       this text            cdc -- <name>   when <name> starts with '-'
-  cdc <TAB>            complete dir names: live scan for the typed prefix, cached names for an empty one;
-                         'cdc -<TAB>' offers the options; names come from the default root, from <from>, or after -g from the git root
+  cdc <TAB>            complete dir names: live scan for the typed prefix (or pattern: *dmz<TAB>), cached names for
+                         an empty one; 'cdc -<TAB>' offers the options; names come from the default root, from
+                         <from>, or after -g from the git root
 
 HOW IT WORKS
   1. Cache lookup: cached dirs below the root named <name>|<name>.*; vanished or ignored ones are purged; newest wins.  ~ms
@@ -82,16 +98,21 @@ HOW IT WORKS
      shows the thread count while scanning and is erased afterwards; -v keeps a summary.
   Consequence of 1: a match created elsewhere (a new checkout, not next to a cached one) is seen after the TTL, or
   at once with 'cdc -r <name>'.
-  <name> is literal (no globs); <name>.* matches at the dot boundary: 'folder' never matches 'folderly'.
-  Case-sensitive, also on macOS. Accented Latin letters match in either Unicode form: 'árvíz' typed (precomposed)
-  finds a directory stored decomposed (a + U+0301, as HFS+ copies are), and the other way round.
+  <name>.* matches at the dot boundary: 'folder' never matches 'folderly'. A pattern (a word with * or ?) matches the
+  whole name or the part before a dot, like <name>: 'lab-*' finds lab-dmz.2. Smart case: a word without capitals
+  matches any case ('dmz' finds DMZ), one with capitals only that case. Accented Latin letters match in either
+  Unicode form: 'árvíz' typed (precomposed) finds a directory stored decomposed (a + U+0301, as HFS+ copies are),
+  and the other way round; '?' is one letter either way.
 
 IGNORE
   Matching directories are neither entered nor offered. Built-in: VCS metadata (.git ...), package stores, build
-  caches and toolchain homes of the common languages (node_modules .venv __pycache__ .cargo .gradle .m2 .stack ...);
-  'cdc -i' prints the active list. In ~/.cdcignore: one glob per line adds it, '!glob' drops a built-in, # comments.
-  Globs support * and ? and match a single name, not a path. Generic names (target build dist vendor deps out bin
-  pkg go) are not built in. A directory reachable only through an ignored name cannot be reached with cdc: use cd.
+  caches and toolchain homes of the common languages (node_modules .venv __pycache__ .cargo .gradle .m2 .stack ...),
+  coding agents' session stores (.claude .codex), and ~/.*: the hidden directories of $HOME (macOS: ~/Library too).
+  'cdc -i' prints the active list. In ~/.cdcignore: one glob per line adds it, '!glob' drops a built-in ('!~/.*'),
+  # comments. Globs support * and ? and match a single name; a line with a / is a path: ~/big or /data/old*
+  ignores those directories only. A path glob applies below the search root: cdc ~/.config nvim still looks there.
+  Generic names (target build dist vendor deps out bin pkg go) are not built in. A directory reachable only through
+  an ignored name cannot be reached with cdc: use cd.
 
 OWNERSHIP
   Only directories owned by you or by root can be the answer. Below another user's directory (under the search
@@ -115,8 +136,8 @@ FILES / ENV
   CDC_ANY_OWNER=1                       accept directories owned by other users too
   CDC_XDEV=1                            stay on the root's filesystem: mounts (NFS, sshfs) are not entered;
                                         recommended when slow or flaky network mounts live below the root
-  CDC_PRINT=1                           always print the directory landed in (as -p)
-                                        (switches: unset, empty or 0 = off)
+  CDC_PRINT=0                           do not print the directory landed in (as -q; default: print)
+                                        (switches CDC_ANY_OWNER, CDC_XDEV: unset, empty or 0 = off)
 
 SETUP  install.sh sources the glue from ~/.bashrc / ~/.zshrc. Without it (a package, cargo build), one line:
   eval "$(cdc-scan init bash)"   in ~/.bashrc        eval "$(cdc-scan init zsh)"   in ~/.zshrc
@@ -168,9 +189,16 @@ pub fn init(sh: Option<OsString>) -> ! {
     std::process::exit(0);
 }
 
-/// Exit with a message (stderr) and code.
+/// `-s`: nothing on stderr, the exit code speaks (set before anything could be printed).
+static SILENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn silent() -> bool {
+    SILENT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Exit with a message (stderr, unless `-s`) and code.
 fn fail(code: i32, msg: &str) -> ! {
-    if !msg.is_empty() {
+    if !msg.is_empty() && !silent() {
         eprintln!("{msg}");
     }
     std::process::exit(code);
@@ -180,7 +208,7 @@ fn env(k: &str) -> Option<OsString> {
     std::env::var_os(k).filter(|v| !v.is_empty())
 }
 
-/// A switch variable (`CDC_XDEV`, `CDC_ANY_OWNER`, `CDC_PRINT`): on unless unset, empty or `0`.
+/// A switch variable (`CDC_XDEV`, `CDC_ANY_OWNER`): on unless unset, empty or `0`.
 fn flag(k: &str) -> bool {
     on(env(k))
 }
@@ -416,7 +444,8 @@ pub fn hist_add(h: &Path, p: &[u8]) {
 
 /// Active ignore globs: built-ins, then ~/.cdcignore (`#` comments, `!glob` drops a glob), deduplicated.
 pub fn ignores() -> Vec<Vec<u8>> {
-    let mut add: Vec<Vec<u8>> = BUILTIN_IGNORES.split_whitespace().map(|g| g.as_bytes().to_vec()).collect();
+    let builtin = BUILTIN_IGNORES.split_whitespace().chain(BUILTIN_IGNORES_OS.split_whitespace());
+    let mut add: Vec<Vec<u8>> = builtin.map(|g| g.as_bytes().to_vec()).collect();
     let mut drop = HashSet::new();
     for l in lines(&file("CDC_IGNORE", ".cdcignore")) {
         let l = &l[..l.iter().position(|&c| c == b'#').unwrap_or(l.len())];
@@ -456,6 +485,11 @@ fn my_groups() -> &'static [u32] {
         v.truncate(n);
         trusted_groups(&v, &[unsafe { getgid() }, unsafe { getegid() }])
     })
+}
+
+/// The active ignores as the walk uses them: `~/` expanded.
+fn ignores_abs() -> Vec<Vec<u8>> {
+    walk::expand_home(&ignores(), home().as_os_str().as_bytes())
 }
 
 fn rules_env<'a>(ign: &'a [Vec<u8>], root: &Path) -> Rules<'a> {
@@ -547,16 +581,30 @@ fn default_root() -> PathBuf {
     env("CDC_ROOT").map(PathBuf::from).unwrap_or_else(home)
 }
 
-/// `cdc [-r] [-v] [-p] [-g] [--] [from] name | [-p] - | [-p] +`: prints `<cursor>\t<dir>` (cursor empty for a
-/// lookup).
+/// Options before the operands (up to `--` or the first word not starting with `-`).
+fn opts(a: &[OsString]) -> impl Iterator<Item = &[u8]> {
+    a.iter().map(|o| o.as_bytes()).take_while(|o| o.len() > 1 && o[0] == b'-' && *o != b"--")
+}
+
+/// `cdc [-r] [-v] [-p|-q|-s] [-w|-a] [-g] [--] [from] name | - | +`: prints `<cursor>\t<dir>` (cursor empty for a
+/// lookup). The landed-in path also goes to stderr unless -q, -s, -w or CDC_PRINT=0 (-p: print anyway); `-w`
+/// (where) leaves history alone: the glue prints the path instead of changing to it.
 pub fn go(args: Vec<OsString>) -> ! {
     let mut a = args.as_slice();
-    let (mut fresh, mut verbose, mut print, mut git, mut ended) = (false, false, flag("CDC_PRINT"), None, false);
+    if opts(a).any(|o| o == b"-s" || o == b"--silent") {
+        SILENT.store(true, std::sync::atomic::Ordering::Relaxed); // before -g or a usage error could print
+    }
+    let mut print = env("CDC_PRINT").map_or(true, |v| v != "0");
+    let (mut fresh, mut verbose, mut place, mut every, mut git, mut ended) = (false, false, false, false, None, false);
     while let Some(f) = a.first() {
         match f.as_bytes() {
             b"-r" => fresh = true,
             b"-v" => verbose = true,
             b"-p" => print = true,
+            b"-q" | b"--quiet" => print = false,
+            b"-s" | b"--silent" => {}
+            b"-w" | b"--where" => place = true,
+            b"-a" | b"--all" => every = true,
             b"-g" => git = Some(git_root().unwrap_or_else(|| fail(2, "cdc: not in a git repository"))),
             b"--" => {
                 a = &a[1..];
@@ -570,9 +618,10 @@ pub fn go(args: Vec<OsString>) -> ! {
         }
         a = &a[1..];
     }
+    let (print, verbose) = (print && !place && !every && !silent(), verbose && !silent());
     if let (false, [d]) = (ended, a) {
         if d == "-" || d == "+" {
-            if fresh || git.is_some() {
+            if fresh || every || git.is_some() {
                 fail(2, USAGE);
             }
             nav(d == "-", print);
@@ -595,15 +644,16 @@ pub fn go(args: Vec<OsString>) -> ! {
         Some(n) if !n.is_empty() => n.as_bytes().to_vec(),
         _ => fail(2, USAGE),
     };
-    let m = Matcher::stem(name.clone());
+    let m = Matcher::name(name.clone());
     let t0 = std::time::Instant::now();
-    let (cf, ign) = (cache_file(), ignores());
+    let (cf, ign) = (cache_file(), ignores_abs());
     let rules = rules_env(&ign, &root);
     let cached = cached_below(&lines(&cf), &root, &m);
     let (wf, now) = (walks_file(), now_s());
     // the cache answers only if this name was walked at or above this root within CDC_TTL hours
     let since = if fresh { None } else { covered_since(&lines(&wf), &root, &name, now, ttl()) };
     let mut best: Option<(SystemTime, Vec<u8>)> = None;
+    let mut found: Vec<(SystemTime, Vec<u8>)> = Vec::new(); // -a: every valid match
     let better = |best: &Option<(SystemTime, Vec<u8>)>, t: SystemTime, p: &Vec<u8>| {
         best.as_ref().map_or(true, |(bt, bp)| t > *bt || (t == *bt && p < bp))
     };
@@ -616,6 +666,9 @@ pub fn go(args: Vec<OsString>) -> ! {
                 Verdict::Valid(t) => {
                     if better(&best, t, &p) {
                         best = Some((t, p.clone()));
+                    }
+                    if every {
+                        found.push((t, p.clone()));
                     }
                     valid.push(p);
                 }
@@ -641,6 +694,9 @@ pub fn go(args: Vec<OsString>) -> ! {
                 t0.elapsed().as_secs_f64()
             );
         }
+        if every {
+            found.extend(new.iter().cloned());
+        }
         if !new.is_empty() {
             cache_add(&cf, &new.into_iter().map(|(_, p)| p).collect::<Vec<_>>());
         }
@@ -648,9 +704,13 @@ pub fn go(args: Vec<OsString>) -> ! {
     let target = match best {
         Some((_, p)) => p,
         None => {
-            let hits = walk::walk(&root, &m, &rules, &walk::Opts { threads: 0, quiet: false, verbose });
-            let all: Vec<Vec<u8>> =
-                hits.into_iter().take(WALK_KEEP).map(|(_, p)| p.into_os_string().into_vec()).collect();
+            let hits = walk::walk(&root, &m, &rules, &walk::Opts { threads: 0, quiet: silent(), verbose });
+            let hits: Vec<(SystemTime, Vec<u8>)> =
+                hits.into_iter().map(|(t, p)| (t, p.into_os_string().into_vec())).collect();
+            let all: Vec<Vec<u8>> = hits.iter().take(WALK_KEEP).map(|(_, p)| p.clone()).collect();
+            if every {
+                found = hits;
+            }
             walk_record(&wf, &root, &name, now);
             if all.is_empty() {
                 fail(1, &format!("cdc: '{}' not found", String::from_utf8_lossy(&name)));
@@ -659,8 +719,26 @@ pub fn go(args: Vec<OsString>) -> ! {
             all[0].clone()
         }
     };
-    hist_add(&hist_file(), &target);
+    if every {
+        list_found(found);
+    }
+    if !place {
+        hist_add(&hist_file(), &target);
+    }
     goto(b"", &target, print)
+}
+
+/// `cdc -a`: every match, newest first, as `<epoch s>\t<path shown>` (the glue formats the time, as for -H).
+fn list_found(mut found: Vec<(SystemTime, Vec<u8>)>) -> ! {
+    found.sort_by(|x, y| y.0.cmp(&x.0).then_with(|| x.1.cmp(&y.1)));
+    found.dedup_by(|x, y| x.1 == y.1);
+    out_lines(found.into_iter().map(|(t, p)| {
+        let mut o = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()).to_string().into_bytes();
+        o.push(b'\t');
+        o.extend(show(&p));
+        o
+    }));
+    std::process::exit(0);
 }
 
 /// A path for the terminal: control characters (ESC sequences in a hostile name) shown as bash's `$'…'` quoting.
@@ -819,10 +897,11 @@ pub fn complete(words: Vec<OsString>) -> ! {
             .filter(|n| seen.insert(n.clone()))
             .collect()
     } else {
-        let ign = ignores();
+        let ign = ignores_abs();
         let r = rules_env(&ign, &root);
-        let hits =
-            walk::walk(&root, &Matcher::prefix(cur), &r, &walk::Opts { threads: 0, quiet: true, verbose: false });
+        // a pattern is completed as one that may go on (`*dmz` -> `*dmz*`); else names starting with the word
+        let m = if walk::is_pattern(&cur) { Matcher::glob([&cur[..], b"*"].concat()) } else { Matcher::prefix(cur) };
+        let hits = walk::walk(&root, &m, &r, &walk::Opts { threads: 0, quiet: true, verbose: false });
         hits.iter()
             .map(|(_, p)| basename(p.as_os_str().as_bytes()).to_vec())
             .filter(|n| seen.insert(n.clone()))

@@ -26,9 +26,9 @@ _cdc_prompt() { # precmd hook: log directory changes made by plain `cd` (cdc set
   _CDC_LAST=$PWD; _CDC_TS=; _cdc hist-add "$PWD"
 }
 
-cdc() {
+function cdc {   # `function` form: the `alias cdc` below would otherwise expand here when sourced again
   emulate -L zsh
-  local o m s p t
+  local o m s p t w=
   case $1 in
     -h|--help) _cdc help; return;;
     -l) _cdc list "${@:2}"; return;;
@@ -47,7 +47,11 @@ cdc() {
     p=$(_cdc pick | fzf --height=40% --reverse --prompt='cdc> ') && [[ -n $p ]] || return 1
     builtin cd -- "$p" && _cdc hist-add "$PWD" && _CDC_LAST=$PWD && _CDC_TS=; return
   fi
+  for p; do case $p in -w|--where) w=1;; -a|--all) w=a; break;; --) break;; -?*) ;; *) break;; esac; done
   o=$(_cdc go "$@") || return   # "<cursor>\t<dir>"; Ctrl-C here leaves $PWD untouched
+  [[ $w != a ]] || { zmodload -F zsh/datetime b:strftime
+    while IFS=$'\t' read -r s p; do strftime -s t '%F %R' $s; print -r -- "$t  $p"; done <<<$o; return; }
+  [[ -z $w ]] || { print -r -- "${o#*$'\t'}"; return; }   # -w: where, not there
   builtin cd -- "${o#*$'\t'}" || return
   _CDC_TS=${o%%$'\t'*}; _CDC_LAST=$PWD
 }
@@ -57,10 +61,17 @@ _cdc_complete() {
   out=$(_cdc complete "${(@)words[2,CURRENT-1]}" "$PREFIX"); rc=$?
   if (( rc == 3 )); then _path_files -/; return; fi   # the word may be <from>: complete directories
   local -a names; names=(${(f)out})
-  compadd -a names
+  compadd -U -a names   # -U: cdc-scan already matched (a pattern, any case): zsh must not filter by the typed word
 }
 (( $+functions[compdef] )) && compdef _cdc_complete cdc
+alias cdc='noglob cdc'   # `cdc *dmz*` reaches cdc as typed: the pattern is cdc's, not the shell's
 
 if [[ -o interactive ]]; then   # log plain `cd` too (add-zsh-hook registers once)
   autoload -Uz add-zsh-hook && add-zsh-hook precmd _cdc_prompt
+  # TAB's default widget, expand-or-complete, expands `cdc *dmz` against the files here before completion runs:
+  # on a cdc line, complete only. Only the default binding is wrapped: a Tab of the user's own (fzf-tab) stays.
+  _cdc_tab() { if [[ ${${(z)LBUFFER}[1]} == cdc ]]; then zle complete-word; else zle expand-or-complete; fi; }
+  if [[ $(bindkey -M main '^I' 2>/dev/null) == *' expand-or-complete' ]]; then
+    zle -N _cdc_tab && bindkey -M main '^I' _cdc_tab
+  fi
 fi
