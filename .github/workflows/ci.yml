@@ -21,7 +21,7 @@ jobs:
         with:
           persist-credentials: false   # no token in .git/config: the checkout is mounted into containers
       - name: shellcheck
-        run: shellcheck -S warning install.sh shell/cdc.bash packaging/*.sh tests/*.sh tests/e2e/*.sh
+        run: shellcheck -S warning install.sh shell/cdj.bash packaging/*.sh tests/*.sh tests/e2e/*.sh
       - name: actionlint (workflow syntax; release.yml runs only on a tag, so a typo there shows nowhere else)
         run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -no-color -oneline  # v1.7.12
       - name: rustfmt, clippy
@@ -54,7 +54,7 @@ jobs:
       - name: engine
         working-directory: scanner
         run: cargo build --release --locked && cargo test --release --locked
-      - run: CDC_REQUIRE_ZSH=1 bash tests/test_cdc.sh
+      - run: CDJ_REQUIRE_ZSH=1 bash tests/test_cdj.sh
       - run: bash tests/test_install.sh
       - run: python3 tests/test_interactive.py
 
@@ -65,21 +65,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false   # no token in .git/config: the checkout is mounted into containers
-      - name: bash >= 4.4 for the bash glue; GNU tools for the test harness only (cdc itself needs none)
+      - name: bash >= 4.4 for the bash glue; GNU tools for the test harness only (cdj itself needs none)
         run: |
           brew install -q bash coreutils gnu-sed grep findutils
           for p in coreutils gnu-sed grep findutils; do echo "$(brew --prefix)/opt/$p/libexec/gnubin" >>"$GITHUB_PATH"; done
       - name: engine
         working-directory: scanner
         run: cargo build --release --locked && cargo test --release --locked
-      - run: CDC_REQUIRE_ZSH=1 bash tests/test_cdc.sh
+      - run: CDJ_REQUIRE_ZSH=1 bash tests/test_cdj.sh
       - run: bash tests/test_install.sh
       - run: python3 tests/test_interactive.py
-      - name: the macOS user path - /bin/bash 3.2 runs install.sh, zsh (the default shell) uses cdc
+      - name: the macOS user path - /bin/bash 3.2 runs install.sh, zsh (the default shell) uses cdj
         run: |
           /bin/bash install.sh -y
           mkdir -p ~/p/x.1
-          test "$(zsh -ic 'cdc x >/dev/null && pwd' </dev/null)" = "$HOME/p/x.1"
+          test "$(zsh -ic 'cdj x >/dev/null && pwd' </dev/null)" = "$HOME/p/x.1"
 
   e2e:   # distros, bash 3.2/4.4/5.0, ownership, .deb + signed apt repository, emulated CPUs: all in Docker
     runs-on: ubuntu-24.04
@@ -95,4 +95,4 @@ jobs:
         with:
           platforms: arm,riscv64
       - name: armv7 and riscv64 binaries under emulation
-        run: CDC_REQUIRE_EMU=1 bash tests/e2e/arch.sh
+        run: CDJ_REQUIRE_EMU=1 bash tests/e2e/arch.sh

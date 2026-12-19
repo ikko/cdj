@@ -42,7 +42,7 @@ impl Matcher {
         Matcher { kind, q, fold }
     }
 
-    /// What `cdc <word>` looks for: a pattern if the word holds `*` or `?`, else a stem.
+    /// What `cdj <word>` looks for: a pattern if the word holds `*` or `?`, else a stem.
     pub fn name(q: Vec<u8>) -> Self {
         Self::new(if is_pattern(&q) { Kind::Glob } else { Kind::Stem }, &q)
     }
@@ -222,7 +222,7 @@ pub fn chain_ok(root: &Path, p: &Path, r: &Rules, memo: &mut HashMap<PathBuf, bo
 
 /// An ignore line holding a `/` is a path glob: an absolute directory (`~/` expanded beforehand) and a glob for
 /// the names in it, `~/.*` -> (`/home/u`, `.*`). Only directories below the search root are ignored by one, so
-/// `cdc ~/.config nvim` still searches the hidden directory it names. None: a name glob.
+/// `cdj ~/.config nvim` still searches the hidden directory it names. None: a name glob.
 pub fn path_glob(g: &[u8]) -> Option<(&[u8], &[u8])> {
     let mut g = g;
     while g.len() > 1 && g.ends_with(b"/") {
@@ -482,7 +482,7 @@ pub fn walk(root: &Path, m: &Matcher, r: &Rules, o: &Opts) -> Vec<(SystemTime, P
             s.spawn(|| worker(&sh, m));
         }
         if show {
-            eprint!("\rcdc: scanning with {threads}/{ncpu} threads (idle cores {idle_cores:.1})");
+            eprint!("\rcdj: scanning with {threads}/{ncpu} threads (idle cores {idle_cores:.1})");
             let _ = std::io::stderr().flush();
             shown = true;
         }
@@ -493,7 +493,7 @@ pub fn walk(root: &Path, m: &Matcher, r: &Rules, o: &Opts) -> Vec<(SystemTime, P
     if o.verbose {
         let idle = if idle_cores.is_nan() { "n/a".to_string() } else { format!("{idle_cores:.1}") };
         eprintln!(
-            "cdc-scan: {threads}/{ncpu} threads (idle cores {idle}), {} dirs, {:.2}s",
+            "cdj-scan: {threads}/{ncpu} threads (idle cores {idle}), {} dirs, {:.2}s",
             sh.visited.load(Ordering::Relaxed),
             t0.elapsed().as_secs_f64()
         );
@@ -585,7 +585,7 @@ mod tests {
 
     #[test]
     fn owner_chain() {
-        let t = std::env::temp_dir().join(format!("cdc-chain-{}", std::process::id()));
+        let t = std::env::temp_dir().join(format!("cdj-chain-{}", std::process::id()));
         std::fs::create_dir_all(t.join("a/b/c")).unwrap();
         let me = std::fs::metadata(&t).unwrap().uid();
         fn rules(uid: Option<u32>, gids: &[u32]) -> Rules<'_> {
@@ -653,7 +653,7 @@ mod tests {
 
     #[test]
     fn verdicts() {
-        let t = std::env::temp_dir().join(format!("cdc-verdict-{}", std::process::id()));
+        let t = std::env::temp_dir().join(format!("cdj-verdict-{}", std::process::id()));
         let (ok, ign, gone) = (t.join("ok"), t.join(".git/x"), t.join("gone"));
         std::fs::create_dir_all(&ok).unwrap();
         std::fs::create_dir_all(&ign).unwrap();

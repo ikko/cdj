@@ -1,29 +1,29 @@
-.TH CDC 1 2026-12-18 cdc "User Commands"
+.TH CDJ 1 2026-12-18 cdj "User Commands"
 .SH NAME
-cdc \- change directory to the Current one: the newest directory with a given name
+cdj \- cd, jump to the most recently modified directory with a given name
 .SH SYNOPSIS
-.B cdc
+.B cdj
 .RB [ \-p | \-q | \-s ]
 .RB [ \-w | \-a ]
 .RB [ \-v ]
 .RI [ from ]
 .IR name | pattern
 .br
-.B cdc \-r
+.B cdj \-r
 .RI [ from ]
 .I name
 .br
-.B cdc \-g
+.B cdj \-g
 .I name
 .br
-.B cdc
+.B cdj
 .RB [ \-q | \-s ]
 .RB [ \- | + ]
 .br
-.B cdc \-u
+.B cdj \-u
 .RI [ args ]
 .br
-.B cdc \-l
+.B cdj \-l
 .RI [ substr ]
 |
 .B \-H
@@ -33,11 +33,11 @@ cdc \- change directory to the Current one: the newest directory with a given na
 |
 .B \-h
 .SH DESCRIPTION
-.B cdc
+.B cdj
 changes to the newest (by mtime) directory below
 .I from
 (default
-.BR $CDC_ROOT ,
+.BR $CDJ_ROOT ,
 else
 .BR $HOME )
 named
@@ -54,7 +54,7 @@ and prints it on stderr.
 It needs no training: it finds what exists, not where you went.
 Lookups are answered from a cache; a miss walks the tree in parallel and caches its newest 100 matches.
 .PP
-.B cdc
+.B cdj
 is a shell function for bash (>= 4.4) and zsh, sourced from
 .I ~/.bashrc
 or
@@ -62,55 +62,55 @@ or
 as
 .B install.sh
 does, or set up with one line there (packages):
-.B eval """$(cdc\-scan init bash)"""
+.B eval """$(cdj\-scan init bash)"""
 or
-.BR "eval ""$(cdc\-scan init zsh)""" .
+.BR "eval ""$(cdj\-scan init zsh)""" .
 The work is done by
-.BR cdc\-scan .
+.BR cdj\-scan .
 .SH EXAMPLES
 .TP
-.B cdc project
+.B cdj project
 the newest directory named project or project.* below $HOME
 .TP
-.B cdc folder
+.B cdj folder
 \&.../folder.2 if it is newer than folder and folder.1; never folderly
 .TP
-.B cdc folder.1
+.B cdj folder.1
 exactly folder.1
 .TP
-.B cdc *dmz*
+.B cdj *dmz*
 the newest directory with dmz in its name, such as lab\-dmz\-config; the shell does not expand the pattern
 .TP
-.B cdc code27/*dmz*
+.B cdj code27/*dmz*
 the same, but only below a directory matching code27 (at any depth; parts in order)
 .TP
-.B cdc . build
+.B cdj . build
 below the current directory
 .TP
-.B cdc ~/code app
+.B cdj ~/code app
 below ~/code
 .TP
-.BR "cdc \-" ,\  "cdc +"
+.BR "cdj \-" ,\  "cdj +"
 back, forward in the history
 .TP
-.B cdc \-r project
+.B cdj \-r project
 rescan: a newer project.3 or checkout appeared since the last lookup
 .TP
-.B cdc \-g src
+.B cdj \-g src
 below the root of the current git repository
 .TP
-.B cdc
+.B cdj
 pick with
 .BR fzf (1)
 from history and cache
 .TP
-.B cdc pro<TAB>
+.B cdj pro<TAB>
 complete directory names
 .TP
-.B cdc *dmz<TAB>
+.B cdj *dmz<TAB>
 complete names matching a pattern
 .TP
-.B vim """$(cdc \-w app)/README"""
+.B vim """$(cdj \-w app)/README"""
 use the path without changing to it
 .SH OPTIONS
 .TP
@@ -132,12 +132,12 @@ By default it is printed, like
 on stderr, also after \- and + (not after the
 .B fzf
 picker);
-.B CDC_PRINT=0
+.B CDJ_PRINT=0
 turns that off
 .TP
 .B \-p
 print the directory landed in, also when
-.B CDC_PRINT=0
+.B CDJ_PRINT=0
 .TP
 .BR \-s ,\  \-\-silent
 nothing on stderr: no path, progress line,
@@ -151,17 +151,17 @@ print the directory on stdout instead of changing to it; not logged in the histo
 .TP
 .BR \-a ,\  \-\-all
 list every match, newest first, with its mtime, and stay; the first line is where
-.B cdc
+.B cdj
 would go. From the cache when it answers, else from the walk; with
 .B \-r
 always a fresh walk
 .TP
 .BI \-u " \fR[\fPargs\fR]\fP"
-update cdc from where
+update cdj from where
 .B install.sh
 installed it (the git repository it was cloned from, or the latest GitHub release), load it into
 this shell, then run
-.B cdc
+.B cdj
 .I args
 if given; rerunning the installer updates the same install.
 A git install asks the remote first
@@ -200,7 +200,7 @@ A word with
 .B *
 (any letters) or
 .B ?
-(one letter) is a pattern, matched by cdc against the whole name or the part before a dot
+(one letter) is a pattern, matched by cdj against the whole name or the part before a dot
 (lab\-* finds lab\-dmz.2).
 The glue's alias
 .RB ( "set \-f"
@@ -218,24 +218,24 @@ Only directories owned by you or by root can be the answer, and below a director
 (under the search root) only if its group is one of your supplementary groups, as in a shared project
 directory (your primary group does not count)
 (see
-.BR CDC_ANY_OWNER ).
+.BR CDJ_ANY_OWNER ).
 Symbolic links are not followed.
 .SH CACHE
 The cache answers for
 .I name
 if it was walked at or above the search root; otherwise the root is walked and its newest 100 matches are cached.
 A walk older than
-.B CDC_TTL
+.B CDJ_TTL
 (default 1h) still answers at once, and a background walk refreshes the cache for the next lookup.
 A new sibling of a cached match is seen at once (its parent changed since the walk);
 a match created elsewhere is seen by the first lookup after that background walk, or at once with
-.BR "cdc \-r" .
+.BR "cdj \-r" .
 Vanished, ignored and foreign entries are purged when a lookup touches them.
 .SH IGNORE
 Ignored directories are neither entered nor offered.
 Built in: VCS metadata, package stores, build caches and toolchain homes of the common languages
 (node_modules, .venv, .cargo, .gradle, ...; see
-.BR "cdc \-i" ),
+.BR "cdj \-i" ),
 the session stores of coding agents (.claude, .codex), and
 .BR ~/.* :
 the hidden directories of $HOME (on macOS also
@@ -251,76 +251,76 @@ A line with a / is a path glob,
 or
 .BR /data/old* :
 those directories only, and only below the search root, so
-.B cdc ~/.config nvim
+.B cdj ~/.config nvim
 still searches a hidden directory it is given.
 .SH ENVIRONMENT
 .TP
-.B CDC_ROOT
+.B CDJ_ROOT
 default search root (default $HOME)
 .TP
-.B CDC_SCAN
+.B CDJ_SCAN
 path of
-.B cdc\-scan
+.B cdj\-scan
 (default: next to the sourced file)
 .TP
-.B CDC_ANY_OWNER=1
+.B CDJ_ANY_OWNER=1
 accept directories owned by other users
 .TP
-.B CDC_XDEV=1
+.B CDJ_XDEV=1
 stay on the search root's filesystem: other mounts are not entered (their mount points can still match);
 recommended when slow or flaky network mounts live below the root
 .TP
-.B CDC_PRINT=0
+.B CDJ_PRINT=0
 do not print the directory landed in (as
 .BR \-q );
 any other value, or unset: print
 .TP
-.B CDC_TTL
+.B CDJ_TTL
 age of a walk at which a cached answer also starts a background walk: 30m, 2h, 7d, a number is hours
 (default 1h; 0 = never)
 .TP
-.BR CDC_CACHE ,\  CDC_HISTORY ,\  CDC_IGNORE ,\  CDC_WALKS
+.BR CDJ_CACHE ,\  CDJ_HISTORY ,\  CDJ_IGNORE ,\  CDJ_WALKS
 override the files below
 .PP
 Switches
-.RB ( CDC_ANY_OWNER ,\  CDC_XDEV )
+.RB ( CDJ_ANY_OWNER ,\  CDJ_XDEV )
 are off when unset, empty or 0.
 .SH FILES
 .TP
-.I ~/.local/cdc.dirs
+.I ~/.local/cdj.dirs
 cache, newest discovered first, at most 5000 lines
 .TP
-.I ~/.local/cdc.history
+.I ~/.local/cdj.history
 history, mode 600, one "epoch\-µs TAB path" line per visit; plain cd is logged by a prompt hook
 .TP
-.I ~/.cdcignore
+.I ~/.cdjignore
 extra ignore globs
 .TP
-.I ~/.local/cdc.walks
+.I ~/.local/cdj.walks
 when each name was last walked below which root, at most 1000 lines
 .TP
-.I ~/.local/share/cdc/
+.I ~/.local/share/cdj/
 the install
-.RB ( $XDG_DATA_HOME/cdc ,
+.RB ( $XDG_DATA_HOME/cdj ,
 or
 .B install.sh \-\-prefix
 .IR dir ):
-cdc.bash, cdc.zsh, cdc\-scan, man/, install.sh (for
-.BR "cdc \-u" ),
+cdj.bash, cdj.zsh, cdj\-scan, man/, install.sh (for
+.BR "cdj \-u" ),
 VERSION, SOURCE (where updates come from: "git URL" or "release URL"),
 REVISION (the commit installed, or vVERSION)
 .PP
-To remove cdc:
+To remove cdj:
 .B install.sh \-\-uninstall
 (the install and its rc blocks; the first four files above are kept and named), with
 .B \-\-purge
 those files too. A package is removed with its manager and leaves them.
 .SH EXIT STATUS
 0 ok, 1 not found or nothing to navigate, 2 usage error.
-.B cdc \-u
-returns 1 when cdc was not installed by install.sh, else the installer's status on failure: 2 usage or a refused prefix, 4 no engine for this platform,
+.B cdj \-u
+returns 1 when cdj was not installed by install.sh, else the installer's status on failure: 2 usage or a refused prefix, 4 no engine for this platform,
 5 fetch failed (nothing changed), 6 another install is running, 7 the source has an older version than the
-installed one (CDC_DOWNGRADE=1 allows it).
+installed one (CDJ_DOWNGRADE=1 allows it).
 .SH BUGS
 Paths containing a newline are skipped.
 .SH SEE ALSO

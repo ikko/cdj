@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Interactive behaviour of cdc in a real bash and zsh on a pseudo-terminal (stdlib only).
+"""Interactive behaviour of cdj in a real bash and zsh on a pseudo-terminal (stdlib only).
 
 Ctrl-C during a slow scan must behave like an interrupted `cd`: $PWD unchanged, no cache/history written,
 no temp files left, shell still usable. Run: python3 tests/test_interactive.py
@@ -7,7 +7,7 @@ no temp files left, shell still usable. Run: python3 tests/test_interactive.py
 import os, pty, select, shutil, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCAN = os.environ.get("CDC_SCAN") or os.path.join(ROOT, "scanner/target/release/cdc-scan")
+SCAN = os.environ.get("CDJ_SCAN") or os.path.join(ROOT, "scanner/target/release/cdj-scan")
 fails = 0
 
 
@@ -46,19 +46,19 @@ def run(sh):
             f.write(f"#!/bin/sh\ntouch '{started}'\nexec sleep 30\n")
         os.chmod(fake, 0o755)
         env = {"HOME": home, "PATH": os.environ["PATH"], "TERM": "dumb", "PS1": "$ ",
-               "CDC_SCAN": fake, "CDC_CACHE": os.path.join(cache, "dirs"), "CDC_HISTORY": os.path.join(cache, "hist"),
-               "CDC_IGNORE": os.path.join(cache, "ignore")}
+               "CDJ_SCAN": fake, "CDJ_CACHE": os.path.join(cache, "dirs"), "CDJ_HISTORY": os.path.join(cache, "hist"),
+               "CDJ_IGNORE": os.path.join(cache, "ignore")}
         pid, fd = pty.fork()
         if pid == 0:
             os.chdir(start)
             os.execvpe(sh, [sh, "--norc", "--noprofile", "-i"] if sh == "bash" else [sh, "-f", "-i"], env)
         init = "autoload -Uz compinit && compinit -u -D; " if sh == "zsh" else ""  # glue registers only after compinit
         # READ""Y: the tty echoes the typed line, so only the command's output may match
-        os.write(fd, f"{init}. '{ROOT}/shell/cdc.{sh}'; echo READ\"\"Y\n".encode())
+        os.write(fd, f"{init}. '{ROOT}/shell/cdj.{sh}'; echo READ\"\"Y\n".encode())
         out = read_until(fd, b"READY\r\n")
         if b"$ " not in out.partition(b"READY\r\n")[2]:  # ...and the next prompt: input typed before the line
             read_until(fd, b"$ ")                         # editor is up is lost (zsh pads before it: PROMPT_SP)
-        os.write(fd, b"cdc foo\n")
+        os.write(fd, b"cdj foo\n")
         end = time.time() + 10
         while not os.path.exists(started) and time.time() < end:
             read_until(fd, b"\0", 0.05)  # drain the pty: macOS holds the shell until its echo has been read
@@ -70,30 +70,30 @@ def run(sh):
         check(f"{sh}:ctrl-c-keeps-pwd", f"PWD=<{start}>" in out, True)
         check(f"{sh}:ctrl-c-no-cache-write", sorted(os.listdir(cache)), [])
         # the same shell still works: a lookup with the real engine
-        os.write(fd, f'_CDC_SCAN={SCAN}; cdc foo; echo "PWD=<$PWD>"\n'.encode())
+        os.write(fd, f'_CDJ_SCAN={SCAN}; cdj foo; echo "PWD=<$PWD>"\n'.encode())
         out = read_until(fd, b"foo.1>\r\n").decode(errors="replace")
         check(f"{sh}:shell-usable-after", f"PWD=<{os.path.join(home, 'p', 'foo.1')}>" in out, True)
-        # TAB through the shell's own completion system: `cdc ba` alone finds nothing (no `ba` or `ba.*`)
-        os.write(fd, b'cdc ba\t')
+        # TAB through the shell's own completion system: `cdj ba` alone finds nothing (no `ba` or `ba.*`)
+        os.write(fd, b'cdj ba\t')
         time.sleep(0.5)
         os.write(fd, b'\necho "PWD=<$PWD>"\n')
         out = read_until(fd, b"bar.2>\r\n").decode(errors="replace")
         check(f"{sh}:tab-completes", f"PWD=<{os.path.join(home, 'p', 'bar.2')}>" in out, True)
-        # a pattern is cdc's: the file start/xbar.2 matches *ar.2 too, the alias keeps the shell from expanding it,
+        # a pattern is cdj's: the file start/xbar.2 matches *ar.2 too, the alias keeps the shell from expanding it,
         # and globbing works again right after
         open(os.path.join(start, "xbar.2"), "w").close()
-        os.write(fd, f"cd '{start}'; cdc *ar.2; echo \"PWD=<$PWD>\"; cd '{start}'; printf 'G=%s\\n' *ar.2\n".encode())
+        os.write(fd, f"cd '{start}'; cdj *ar.2; echo \"PWD=<$PWD>\"; cd '{start}'; printf 'G=%s\\n' *ar.2\n".encode())
         out = read_until(fd, b"G=xbar.2\r\n").decode(errors="replace")
         check(f"{sh}:pattern-unexpanded", f"PWD=<{os.path.join(home, 'p', 'bar.2')}>" in out, True)
         check(f"{sh}:glob-restored", "G=xbar.2" in out, True)
         # TAB on a pattern: `*ar.2` -> `*ar.2*` -> the one match bar.2 replaces the word; the file xbar.2 here must
         # not take its place (zsh's default TAB expands a glob first)
-        os.write(fd, b"cdc *ar.2\t")
+        os.write(fd, b"cdj *ar.2\t")
         time.sleep(0.5)
         os.write(fd, b'\necho "PWD=<$PWD>"\n')
         out = read_until(fd, b"bar.2>\r\n").decode(errors="replace")
         check(f"{sh}:tab-pattern-not-expanded", f"PWD=<{os.path.join(home, 'p', 'bar.2')}>" in out, True)
-        os.write(fd, b"cdc *oo\t")
+        os.write(fd, b"cdj *oo\t")
         time.sleep(0.5)
         os.write(fd, b'\necho "PWD=<$PWD>"\n')
         out = read_until(fd, b"foo.1>\r\n").decode(errors="replace")

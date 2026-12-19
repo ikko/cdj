@@ -1,16 +1,16 @@
-//! cdc-scan: the engine behind the `cdc` shell function (std only, no dependencies).
+//! cdj-scan: the engine behind the `cdj` shell function (std only, no dependencies).
 //!
-//! Commands used by the shell glue (shell/cdc.bash, shell/cdc.zsh); see core.rs:
-//!   cdc-scan go ARGS…        lookup / `-` / `+`: prints `<cursor>\t<dir>` for the glue to cd to
-//!   cdc-scan list [SUBSTR] | hist [N] | hist-add DIR | pick | ignores | help | complete WORDS…
-//!   cdc-scan refresh ROOT WORD   the background walk after a stale cache answer (see core::refresh_later)
-//!   cdc-scan init bash|zsh   the glue itself, for `eval "$(cdc-scan init bash)"` (packages, cargo)
-//!   cdc-scan --version
+//! Commands used by the shell glue (shell/cdj.bash, shell/cdj.zsh); see core.rs:
+//!   cdj-scan go ARGS…        lookup / `-` / `+`: prints `<cursor>\t<dir>` for the glue to cd to
+//!   cdj-scan list [SUBSTR] | hist [N] | hist-add DIR | pick | ignores | help | complete WORDS…
+//!   cdj-scan refresh ROOT WORD   the background walk after a stale cache answer (see core::refresh_later)
+//!   cdj-scan init bash|zsh   the glue itself, for `eval "$(cdj-scan init bash)"` (packages, cargo)
+//!   cdj-scan --version
 //! Raw walk (benchmarks, tests): prints NUL-terminated absolute paths (basenames with --names), newest mtime first.
-//!   cdc-scan --root DIR (--stem NAME | --prefix P | --glob PAT) [--ignore GLOB]... [--uid N] [--xdev] [--names]
+//!   cdj-scan --root DIR (--stem NAME | --prefix P | --glob PAT) [--ignore GLOB]... [--uid N] [--xdev] [--names]
 //!            [--limit N] [--threads N] [--quiet] [-v]
 //! --stem NAME  : directory name == NAME or NAME.*      --prefix P : name starts with P
-//! --glob PAT   : `*` / `?` pattern, as `cdc <pattern>`  (all three: smart case, a query without capitals folds)
+//! --glob PAT   : `*` / `?` pattern, as `cdj <pattern>`  (all three: smart case, a query without capitals folds)
 //! --ignore GLOB: skip (and do not descend into) names matching GLOB; `*` and `?` only. With a `/`: a path glob,
 //!                `/dir/GLOB` or `~/GLOB` (names in that directory only, below the root).
 //! --uid N      : only report directories owned by uid N or by root (others are still descended into).
@@ -29,7 +29,7 @@ use std::path::PathBuf;
 use walk::{Matcher, Rules};
 
 fn die(msg: &str) -> ! {
-    eprintln!("cdc-scan: {msg}");
+    eprintln!("cdj-scan: {msg}");
     std::process::exit(2);
 }
 
@@ -80,7 +80,7 @@ fn raw_walk(args: Vec<OsString>) {
             "--quiet" => quiet = true,
             "-v" => verbose = true,
             "--version" => {
-                println!("cdc-scan {}", env!("CARGO_PKG_VERSION"));
+                println!("cdj-scan {}", env!("CARGO_PKG_VERSION"));
                 return;
             }
             other => die(&format!("unknown argument '{other}'")),

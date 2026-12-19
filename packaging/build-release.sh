@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Build release binaries of cdc-scan into dist/, locally, in Docker (nothing is uploaded). The whole checkout is
-# mounted: the engine embeds shell/cdc.{bash,zsh} for `cdc-scan init`.
+# Build release binaries of cdj-scan into dist/, locally, in Docker (nothing is uploaded). The whole checkout is
+# mounted: the engine embeds shell/cdj.{bash,zsh} for `cdj-scan init`.
 #   bash packaging/build-release.sh
 # glibc builds (fast allocator) are linked in Debian 11 (glibc 2.31), so they run on Debian 11+, Ubuntu 20.04+, RHEL 9+,
 # Fedora, Arch, Jetson L4T 35+. musl static builds are for Alpine and other musl systems (slower allocator, see main.rs).
 set -euo pipefail
 R=$(cd -- "$(dirname -- "$0")/.." && pwd)
 V=$(cat "$R/VERSION")
-IMG=cdc-build:bullseye
+IMG=cdj-build:bullseye
 mkdir -p "$R/dist"
 docker build -q -t "$IMG" - >/dev/null <<'EOF'
 # pinned like the actions: the image that builds the published binaries must not change under a tag. To bump:
@@ -29,9 +29,9 @@ targets=(x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-unknown-linux
   armv7-unknown-linux-gnueabihf riscv64gc-unknown-linux-gnu)   # the last two: glibc only, run under emulation only
 docker run --rm -u "$(id -u):$(id -g)" -e CARGO_HOME=/tmp/cargo -v "$R:/src" -w /src/scanner "$IMG" \
   sh -c "for t in ${targets[*]}; do cargo build --quiet --release --locked --target \$t --target-dir /src/scanner/target/dist || exit 1; done"
-cd "$R/dist"; rm -f cdc-scan-* SHA256SUMS
-for t in "${targets[@]}"; do cp "$R/scanner/target/dist/$t/release/cdc-scan" "cdc-scan-$V-$t"; done
-sha256sum cdc-scan-* >SHA256SUMS
+cd "$R/dist"; rm -f cdj-scan-* SHA256SUMS
+for t in "${targets[@]}"; do cp "$R/scanner/target/dist/$t/release/cdj-scan" "cdj-scan-$V-$t"; done
+sha256sum cdj-scan-* >SHA256SUMS
 # which sources these binaries were built from: install.sh in a checkout skips a dist/ that no longer matches
-(cd "$R" && cat scanner/Cargo.toml scanner/Cargo.lock scanner/src/*.rs shell/cdc.bash shell/cdc.zsh) | sha256sum | cut -d' ' -f1 >SOURCES
+(cd "$R" && cat scanner/Cargo.toml scanner/Cargo.lock scanner/src/*.rs shell/cdj.bash shell/cdj.zsh) | sha256sum | cut -d' ' -f1 >SOURCES
 ls -l; cat SHA256SUMS

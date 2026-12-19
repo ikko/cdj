@@ -22,11 +22,11 @@ for img in "${IMAGES[@]}"; do
     chown u $S/build.1 $S/build.2/deep $S/alien/far $S/prim/near; chown other:proj $S/build.2; chown other $S/alien
     chown other:$(id -g u) $S/prim
     touch -d 2026-01-01 $S/build.1; touch -d 2026-02-01 $S/build.2
-    cp -r /repo /home/u/cdc; rm -rf /home/u/cdc/scanner/target; chown -R u /home/u/cdc
-    su u -s /bin/bash -c "set -e; cd ~/cdc; bash install.sh -y; export CDC_SCAN=~/.local/share/cdc/cdc-scan CDC_REQUIRE_ZSH=1
-      v=\$(grep \"^\$(sha256sum <\$CDC_SCAN | cut -d\\  -f1) \" dist/SHA256SUMS | sed \"s/.*-linux-//\")
-      echo \"scanner: \$(\$CDC_SCAN --version) \$v\"; [ \"\$v\" = \$( [ -e /etc/alpine-release ] && echo musl || echo gnu ) ]
-      bash tests/test_cdc.sh; bash tests/test_install.sh; python3 tests/test_interactive.py; bash tests/test_owner.sh $S
+    cp -r /repo /home/u/cdj; rm -rf /home/u/cdj/scanner/target; chown -R u /home/u/cdj
+    su u -s /bin/bash -c "set -e; cd ~/cdj; bash install.sh -y; export CDJ_SCAN=~/.local/share/cdj/cdj-scan CDJ_REQUIRE_ZSH=1
+      v=\$(grep \"^\$(sha256sum <\$CDJ_SCAN | cut -d\\  -f1) \" dist/SHA256SUMS | sed \"s/.*-linux-//\")
+      echo \"scanner: \$(\$CDJ_SCAN --version) \$v\"; [ \"\$v\" = \$( [ -e /etc/alpine-release ] && echo musl || echo gnu ) ]
+      bash tests/test_cdj.sh; bash tests/test_install.sh; python3 tests/test_interactive.py; bash tests/test_owner.sh $S
       bash install.sh -y | grep -q \"already installed\"; bash install.sh --uninstall"
   ' >"$log" 2>&1; then printf 'PASS %-18s %s\n' "$img" "$(grep -m1 '^scanner:' "$log")"
   else printf 'FAIL %s\n' "$img"; grep -E 'FAIL|rror|not found' "$log" | head -15 | sed 's/^/   /'; rc=1; fi

@@ -1,9 +1,9 @@
-//! The shell-independent part of cdc: lookup (cache, then walk), history, listing, completion, ignores, help.
-//! The shell glue (shell/cdc.bash, shell/cdc.zsh) only changes directory and keeps the per-shell cursor; it calls
-//! `cdc-scan <command>` with CDC_PWD (logical $PWD) and CDC_TS (cursor) in the environment.
-//! Files: cache `${CDC_CACHE:-~/.local/cdc.dirs}` (newest discovered first, ≤ 5000 lines), history
-//! `${CDC_HISTORY:-~/.local/cdc.history}` (`<epoch µs>\t<path>`, 0600, cut to 1000 lines past 2000),
-//! ignores `${CDC_IGNORE:-~/.cdcignore}`, walk records `${CDC_WALKS:-~/.local/cdc.walks}` (`<epoch s>\t<name>\t<root>`).
+//! The shell-independent part of cdj: lookup (cache, then walk), history, listing, completion, ignores, help.
+//! The shell glue (shell/cdj.bash, shell/cdj.zsh) only changes directory and keeps the per-shell cursor; it calls
+//! `cdj-scan <command>` with CDJ_PWD (logical $PWD) and CDJ_TS (cursor) in the environment.
+//! Files: cache `${CDJ_CACHE:-~/.local/cdj.dirs}` (newest discovered first, ≤ 5000 lines), history
+//! `${CDJ_HISTORY:-~/.local/cdj.history}` (`<epoch µs>\t<path>`, 0600, cut to 1000 lines past 2000),
+//! ignores `${CDJ_IGNORE:-~/.cdjignore}`, walk records `${CDJ_WALKS:-~/.local/cdj.walks}` (`<epoch s>\t<name>\t<root>`).
 //! Paths are bytes; a path containing a newline is skipped.
 
 use crate::walk::{self, Matcher, Rules, Verdict};
@@ -21,7 +21,7 @@ pub const HIST_KEEP: usize = 1000;
 pub const WALKS_MAX: usize = 1000; // walk records kept (one per root + name)
 pub const WALK_KEEP: usize = 100; // newest matches of one walk that enter the cache: `lib` must not evict everything
 const USAGE: &str =
-    "usage: cdc [-r] [-v] [-p|-q|-s] [-w|-a] [<from> | -g] <name|pattern> | cdc [-q|-s] - | + | -u | -l | -H | -i | -h";
+    "usage: cdj [-r] [-v] [-p|-q|-s] [-w|-a] [<from> | -g] <name|pattern> | cdj [-q|-s] - | + | -u | -l | -H | -i | -h";
 const OPTIONS: &[&str] = &[
     "-r", "-g", "-v", "-p", "-q", "-s", "-w", "-a", "-u", "-l", "-H", "-i", "-h", "--quiet", "--silent", "--where",
     "--all", "--help", "--",
@@ -56,51 +56,51 @@ _opam .opam
 /// macOS: ~/Library is application state too, and most of a home's directories (81% on the test Mac).
 const BUILTIN_IGNORES_OS: &str = if cfg!(target_os = "macos") { "~/Library" } else { "" };
 
-pub const HELP: &str = r#"cdc – change directory to the Current one (shell function + cdc-scan; bash and zsh). man cdc
+pub const HELP: &str = r#"cdj – cd, jump to the most recently modified one (shell function + cdj-scan; bash and zsh). man cdj
 
 USAGE
-  cdc [from] <name>    cd to the NEWEST (by mtime) directory below <from> named <name> or <name>.*, and print it
-                         <from> is an existing directory (default $CDC_ROOT, else $HOME):  cdc . folder = below $PWD,
-                         cdc ~/code app, cdc .. x.   cdc folder.1 -> .../folder.1   cdc folder -> .../folder.2 (newest)
-  cdc [from] <pattern> the same with * (any letters) and ? (one letter), matched by cdc, not the shell:
-                         cdc *dmz* -> .../lab-dmz-config.   In scripts (no alias there) quote it: cdc '*dmz*'
-  cdc [from] a/b/<name> the same, below a directory matching a and, deeper, one matching b (any depth):
-                         cdc code27/*dmz*, cdc app/src (each part a name or a pattern)
-  cdc -g <name>        search from the [g]it repository root (takes no <from>)
-  cdc -r [from] <name> RESCAN: drop cached matches below the search root, walk the tree again, refresh the cache
-  cdc -v ...           say how the answer was found, on stderr: from the cache (matches, last walk) or by a walk
+  cdj [from] <name>    cd to the NEWEST (by mtime) directory below <from> named <name> or <name>.*, and print it
+                         <from> is an existing directory (default $CDJ_ROOT, else $HOME):  cdj . folder = below $PWD,
+                         cdj ~/code app, cdj .. x.   cdj folder.1 -> .../folder.1   cdj folder -> .../folder.2 (newest)
+  cdj [from] <pattern> the same with * (any letters) and ? (one letter), matched by cdj, not the shell:
+                         cdj *dmz* -> .../lab-dmz-config.   In scripts (no alias there) quote it: cdj '*dmz*'
+  cdj [from] a/b/<name> the same, below a directory matching a and, deeper, one matching b (any depth):
+                         cdj code27/*dmz*, cdj app/src (each part a name or a pattern)
+  cdj -g <name>        search from the [g]it repository root (takes no <from>)
+  cdj -r [from] <name> RESCAN: drop cached matches below the search root, walk the tree again, refresh the cache
+  cdj -v ...           say how the answer was found, on stderr: from the cache (matches, last walk) or by a walk
                          (threads, idle cores, dirs, time)
-  cdc -q, --quiet ...  do not print the directory landed in (CDC_PRINT=0: never; cdc -p ...: print anyway)
-  cdc -s, --silent ... nothing on stderr: no path, progress, -v summary or error; the exit code tells
-  cdc -w, --where ...  print the directory on stdout instead of changing to it (not logged): vim "$(cdc -w app)/x"
-  cdc -a, --all ...    list every match, newest first, with its mtime; stays here (the first line is where cdc goes)
-                         Options combine (cdc -r -g -q src) and apply to - and + too; the fzf picker stays silent
-  cdc -u [args]        update cdc from where install.sh installed it (git or the GitHub release), load it in this
-                         shell, then run 'cdc args' if given. Rerunning install.sh does the same: it updates in place.
+  cdj -q, --quiet ...  do not print the directory landed in (CDJ_PRINT=0: never; cdj -p ...: print anyway)
+  cdj -s, --silent ... nothing on stderr: no path, progress, -v summary or error; the exit code tells
+  cdj -w, --where ...  print the directory on stdout instead of changing to it (not logged): vim "$(cdj -w app)/x"
+  cdj -a, --all ...    list every match, newest first, with its mtime; stays here (the first line is where cdj goes)
+                         Options combine (cdj -r -g -q src) and apply to - and + too; the fzf picker stays silent
+  cdj -u [args]        update cdj from where install.sh installed it (git or the GitHub release), load it in this
+                         shell, then run 'cdj args' if given. Rerunning install.sh does the same: it updates in place.
                          A package updates with its manager
-  cdc                  (no argument, needs fzf) pick interactively: history newest first, then the cache
-  cdc -                back in history (previous existing directory)      cdc +   forward
-  cdc -l [substr]      list the cache (all roots); vanished directories are flagged [missing]
-  cdc -H [n]           show last n (default 20) history lines; '>' marks this shell's position.
+  cdj                  (no argument, needs fzf) pick interactively: history newest first, then the cache
+  cdj -                back in history (previous existing directory)      cdj +   forward
+  cdj -l [substr]      list the cache (all roots); vanished directories are flagged [missing]
+  cdj -H [n]           show last n (default 20) history lines; '>' marks this shell's position.
                          A header says when older lines are left out
-  cdc -i               list the active ignore globs
-  cdc -h, --help       this text            cdc -- <name>   when <name> starts with '-'
-  cdc <TAB>            complete dir names: live scan for the typed prefix (or pattern: *dmz<TAB>), cached names for
-                         an empty one; 'cdc -<TAB>' offers the options; names come from the default root, from
+  cdj -i               list the active ignore globs
+  cdj -h, --help       this text            cdj -- <name>   when <name> starts with '-'
+  cdj <TAB>            complete dir names: live scan for the typed prefix (or pattern: *dmz<TAB>), cached names for
+                         an empty one; 'cdj -<TAB>' offers the options; names come from the default root, from
                          <from>, or after -g from the git root
 
 HOW IT WORKS
   1. Cache lookup: cached dirs below the root named <name>|<name>.*; vanished or ignored ones are purged; newest wins.  ~ms
-     Used if <name> was walked at or above this root. A walk older than CDC_TTL (default 1h) still answers at
+     Used if <name> was walked at or above this root. A walk older than CDJ_TTL (default 1h) still answers at
      once, and a background walk refreshes the cache for the next lookup. A new sibling of a cached match
      (folder.3 next to folder.2) is seen at once: its parent changed since that walk.
-  2. Otherwise a full walk of the root by cdc-scan (Rust, parallel); its newest 100 matches are cached; newest wins.
+  2. Otherwise a full walk of the root by cdj-scan (Rust, parallel); its newest 100 matches are cached; newest wins.
      The walk starts with one thread and, if it outlasts 50 ms, samples /proc/stat: it adds as many threads as there
      are idle cores, so a busy machine is not starved and an idle one is used fully (no /proc/stat: all cores, on
      Apple Silicon the performance cores: the efficiency cores slow the walk down). On a TTY a transient line
      shows the thread count while scanning and is erased afterwards; -v keeps a summary.
   Consequence of 1: a match created elsewhere (a new checkout, not next to a cached one) is seen by the first lookup
-  after the TTL's background walk, or at once with 'cdc -r <name>'.
+  after the TTL's background walk, or at once with 'cdj -r <name>'.
   <name>.* matches at the dot boundary: 'folder' never matches 'folderly'. A pattern (a word with * or ?) matches the
   whole name or the part before a dot, like <name>: 'lab-*' finds lab-dmz.2. Smart case: a word without capitals
   matches any case ('dmz' finds DMZ), one with capitals only that case. Accented Latin letters match in either
@@ -111,54 +111,54 @@ IGNORE
   Matching directories are neither entered nor offered. Built-in: VCS metadata (.git ...), package stores, build
   caches and toolchain homes of the common languages (node_modules .venv __pycache__ .cargo .gradle .m2 .stack ...),
   coding agents' session stores (.claude .codex), and ~/.*: the hidden directories of $HOME (macOS: ~/Library too).
-  'cdc -i' prints the active list. In ~/.cdcignore: one glob per line adds it, '!glob' drops a built-in ('!~/.*'),
+  'cdj -i' prints the active list. In ~/.cdjignore: one glob per line adds it, '!glob' drops a built-in ('!~/.*'),
   # comments. Globs support * and ? and match a single name; a line with a / is a path: ~/big or /data/old*
-  ignores those directories only. A path glob applies below the search root: cdc ~/.config nvim still looks there.
+  ignores those directories only. A path glob applies below the search root: cdj ~/.config nvim still looks there.
   Generic names (target build dist vendor deps out bin pkg go) are not built in. A directory reachable only through
-  an ignored name cannot be reached with cdc: use cd.
+  an ignored name cannot be reached with cdj: use cd.
 
 OWNERSHIP
   Only directories owned by you or by root can be the answer. Below another user's directory (under the search
   root) yours count only if its group is one of your supplementary groups (a shared project directory; your
-  primary group does not count): a directory's owner can swap what is in it. This stops name squatting in shared trees (cdc /tmp build). CDC_ANY_OWNER=1 lifts it.
+  primary group does not count): a directory's owner can swap what is in it. This stops name squatting in shared trees (cdj /tmp build). CDJ_ANY_OWNER=1 lifts it.
 
 HISTORY
-  Every successful 'cdc <name>' and, via the prompt hook, every plain 'cd' is appended to a file shared by all
+  Every successful 'cdj <name>' and, via the prompt hook, every plain 'cd' is appended to a file shared by all
   shells (consecutive duplicates skipped). '-' and '+' walk it with a per-shell cursor, skipping directories that
-  no longer exist; they do not append. A new 'cdc <name>' or 'cd' resets the cursor to the end (like a browser
-  dropping its forward stack). The hook is installed when cdc is sourced in an interactive shell.
+  no longer exist; they do not append. A new 'cdj <name>' or 'cd' resets the cursor to the end (like a browser
+  dropping its forward stack). The hook is installed when cdj is sourced in an interactive shell.
 
 FILES / ENV
-  ${CDC_CACHE:-~/.local/cdc.dirs}       cache, newest discovered first, max 5000 lines
-  ${CDC_HISTORY:-~/.local/cdc.history}  history "<epoch µs><TAB><path>", cut to 1000 lines past 2000
-  ${CDC_IGNORE:-~/.cdcignore}           extra ignore globs
-  ${CDC_WALKS:-~/.local/cdc.walks}      when each name was last walked below which root, max 1000 lines
-  CDC_TTL                               age of a walk at which a lookup also walks again, in the background:
+  ${CDJ_CACHE:-~/.local/cdj.dirs}       cache, newest discovered first, max 5000 lines
+  ${CDJ_HISTORY:-~/.local/cdj.history}  history "<epoch µs><TAB><path>", cut to 1000 lines past 2000
+  ${CDJ_IGNORE:-~/.cdjignore}           extra ignore globs
+  ${CDJ_WALKS:-~/.local/cdj.walks}      when each name was last walked below which root, max 1000 lines
+  CDJ_TTL                               age of a walk at which a lookup also walks again, in the background:
                                         30m, 2h, 7d, a number = hours (default 1h; 0 = never)
-  CDC_ROOT                              default search root, a directory (default $HOME)
-  CDC_SCAN                              path of cdc-scan (default: next to the sourced file)
-  CDC_ANY_OWNER=1                       accept directories owned by other users too
-  CDC_XDEV=1                            stay on the root's filesystem: mounts (NFS, sshfs) are not entered;
+  CDJ_ROOT                              default search root, a directory (default $HOME)
+  CDJ_SCAN                              path of cdj-scan (default: next to the sourced file)
+  CDJ_ANY_OWNER=1                       accept directories owned by other users too
+  CDJ_XDEV=1                            stay on the root's filesystem: mounts (NFS, sshfs) are not entered;
                                         recommended when slow or flaky network mounts live below the root
-  CDC_PRINT=0                           do not print the directory landed in (as -q; default: print)
-                                        (switches CDC_ANY_OWNER, CDC_XDEV: unset, empty or 0 = off)
+  CDJ_PRINT=0                           do not print the directory landed in (as -q; default: print)
+                                        (switches CDJ_ANY_OWNER, CDJ_XDEV: unset, empty or 0 = off)
 
 SETUP  install.sh sources the glue from ~/.bashrc / ~/.zshrc. Without it (a package, cargo build), one line:
-  eval "$(cdc-scan init bash)"   in ~/.bashrc        eval "$(cdc-scan init zsh)"   in ~/.zshrc
+  eval "$(cdj-scan init bash)"   in ~/.bashrc        eval "$(cdj-scan init zsh)"   in ~/.zshrc
   Remove: install.sh --uninstall (keeps and names the four files above; --purge removes them too).
 
 EXIT  0 ok · 1 not found / nothing to navigate · 2 usage
-      cdc -u: 1 not installed by install.sh, else the installer's: 4 no engine, 5 fetch failed, 6 install running,
+      cdj -u: 1 not installed by install.sh, else the installer's: 4 no engine, 5 fetch failed, 6 install running,
       7 the source is older than the install
 LIMITS  paths containing a newline are skipped (a line-based cache cannot hold them).
 "#;
 
-const GLUE_BASH: &str = include_str!("../../shell/cdc.bash");
-const GLUE_ZSH: &str = include_str!("../../shell/cdc.zsh");
+const GLUE_BASH: &str = include_str!("../../shell/cdj.bash");
+const GLUE_ZSH: &str = include_str!("../../shell/cdj.zsh");
 const INIT_MARK: &str = "# @init:";
 
-/// The glue for `eval "$(cdc-scan init bash|zsh)"`. A sourced glue finds the engine (and man page) from its own
-/// path; an eval'd one has none, so the marked `_CDC_DIR=` line gets this binary's directory, single-quoted.
+/// The glue for `eval "$(cdj-scan init bash|zsh)"`. A sourced glue finds the engine (and man page) from its own
+/// path; an eval'd one has none, so the marked `_CDJ_DIR=` line gets this binary's directory, single-quoted.
 pub fn init_glue(glue: &str, dir: &[u8]) -> Vec<u8> {
     let mut o = Vec::new();
     for l in glue.split_inclusive('\n') {
@@ -185,9 +185,9 @@ pub fn init(sh: Option<OsString>) -> ! {
     let glue = match sh.as_deref().and_then(|s| s.to_str()) {
         Some("bash") => GLUE_BASH,
         Some("zsh") => GLUE_ZSH,
-        _ => fail(2, "usage: eval \"$(cdc-scan init bash)\"   (or zsh)"),
+        _ => fail(2, "usage: eval \"$(cdj-scan init bash)\"   (or zsh)"),
     };
-    let exe = std::env::current_exe().unwrap_or_else(|e| fail(1, &format!("cdc-scan: {e}")));
+    let exe = std::env::current_exe().unwrap_or_else(|e| fail(1, &format!("cdj-scan: {e}")));
     let dir = exe.parent().unwrap_or(Path::new("/"));
     let _ = std::io::stdout().write_all(&init_glue(glue, dir.as_os_str().as_bytes()));
     std::process::exit(0);
@@ -212,7 +212,7 @@ fn env(k: &str) -> Option<OsString> {
     std::env::var_os(k).filter(|v| !v.is_empty())
 }
 
-/// A switch variable (`CDC_XDEV`, `CDC_ANY_OWNER`): on unless unset, empty or `0`.
+/// A switch variable (`CDJ_XDEV`, `CDJ_ANY_OWNER`): on unless unset, empty or `0`.
 fn flag(k: &str) -> bool {
     on(env(k))
 }
@@ -230,24 +230,24 @@ fn file(var: &str, rel: &str) -> PathBuf {
 }
 
 pub fn cache_file() -> PathBuf {
-    file("CDC_CACHE", ".local/cdc.dirs")
+    file("CDJ_CACHE", ".local/cdj.dirs")
 }
 pub fn hist_file() -> PathBuf {
-    file("CDC_HISTORY", ".local/cdc.history")
+    file("CDJ_HISTORY", ".local/cdj.history")
 }
 pub fn walks_file() -> PathBuf {
-    file("CDC_WALKS", ".local/cdc.walks")
+    file("CDJ_WALKS", ".local/cdj.walks")
 }
 
 fn now_s() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// The default CDC_TTL: an hour. A stale answer costs no waiting (the walk runs in the background), only that
+/// The default CDJ_TTL: an hour. A stale answer costs no waiting (the walk runs in the background), only that
 /// walk, at most once an hour per name and root; the staleness it allows is what the TTL bounds.
 const TTL_DEFAULT: u64 = 3600;
 
-/// How long a walk is trusted, in seconds, from CDC_TTL: `30m`, `2h`, `7d`, a bare number is hours (as before
+/// How long a walk is trusted, in seconds, from CDJ_TTL: `30m`, `2h`, `7d`, a bare number is hours (as before
 /// 0.2); `0` = forever (None). Anything else: the default.
 pub fn parse_ttl(v: Option<&str>) -> Option<u64> {
     let Some(v) = v.map(str::trim) else { return Some(TTL_DEFAULT) };
@@ -265,7 +265,7 @@ pub fn parse_ttl(v: Option<&str>) -> Option<u64> {
 }
 
 fn ttl() -> Option<u64> {
-    parse_ttl(env("CDC_TTL").as_deref().and_then(OsStr::to_str))
+    parse_ttl(env("CDJ_TTL").as_deref().and_then(OsStr::to_str))
 }
 
 /// A walk record line: `<epoch s>\t<name>\t<root>` (the root last: it may contain tabs; names with a tab or
@@ -333,9 +333,9 @@ fn new_siblings(valid: &[Vec<u8>], since: u64, root: &Path, q: &Query, r: &Rules
     out
 }
 
-/// The shell's logical working directory (CDC_PWD from the glue), else the process cwd.
+/// The shell's logical working directory (CDJ_PWD from the glue), else the process cwd.
 fn pwd() -> PathBuf {
-    env("CDC_PWD")
+    env("CDJ_PWD")
         .or_else(|| env("PWD"))
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -358,7 +358,7 @@ pub fn normalize(base: &Path, p: &Path) -> PathBuf {
     out
 }
 
-/// A directory argument (`<from>`, CDC_ROOT) resolved like the shell's `cd`; None if it is not a directory.
+/// A directory argument (`<from>`, CDJ_ROOT) resolved like the shell's `cd`; None if it is not a directory.
 fn dir_arg(p: &OsStr) -> Option<PathBuf> {
     let d = normalize(&pwd(), Path::new(p));
     d.is_dir().then_some(d)
@@ -462,12 +462,12 @@ pub fn hist_add(h: &Path, p: &[u8]) {
     }
 }
 
-/// Active ignore globs: built-ins, then ~/.cdcignore (`#` comments, `!glob` drops a glob), deduplicated.
+/// Active ignore globs: built-ins, then ~/.cdjignore (`#` comments, `!glob` drops a glob), deduplicated.
 pub fn ignores() -> Vec<Vec<u8>> {
     let builtin = BUILTIN_IGNORES.split_whitespace().chain(BUILTIN_IGNORES_OS.split_whitespace());
     let mut add: Vec<Vec<u8>> = builtin.map(|g| g.as_bytes().to_vec()).collect();
     let mut drop = HashSet::new();
-    for l in lines(&file("CDC_IGNORE", ".cdcignore")) {
+    for l in lines(&file("CDJ_IGNORE", ".cdjignore")) {
         let l = &l[..l.iter().position(|&c| c == b'#').unwrap_or(l.len())];
         let l = l.trim_ascii();
         if let Some(g) = l.strip_prefix(b"!") {
@@ -513,8 +513,8 @@ fn ignores_abs() -> Vec<Vec<u8>> {
 }
 
 fn rules_env<'a>(ign: &'a [Vec<u8>], root: &Path) -> Rules<'a> {
-    let uid = if flag("CDC_ANY_OWNER") { None } else { Some(unsafe { getuid() }) };
-    let dev = if flag("CDC_XDEV") { std::fs::metadata(root).ok().map(|m| m.dev()) } else { None };
+    let uid = if flag("CDJ_ANY_OWNER") { None } else { Some(unsafe { getuid() }) };
+    let dev = if flag("CDJ_XDEV") { std::fs::metadata(root).ok().map(|m| m.dev()) } else { None };
     Rules { ign, uid, gids: my_groups(), dev }
 }
 
@@ -522,9 +522,9 @@ fn basename(p: &[u8]) -> &[u8] {
     &p[p.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1)..]
 }
 
-/// What `cdc <word>` looks for. `a/b/name`: a directory matching `name` (a stem or a pattern) below a directory
-/// matching `a` and, further down, one matching `b`, at any depth below the search root: `cdc code27/*dmz*`,
-/// `cdc app/src`. The parts narrow the answer; the walk is the same as for `name`.
+/// What `cdj <word>` looks for. `a/b/name`: a directory matching `name` (a stem or a pattern) below a directory
+/// matching `a` and, further down, one matching `b`, at any depth below the search root: `cdj code27/*dmz*`,
+/// `cdj app/src`. The parts narrow the answer; the walk is the same as for `name`.
 pub struct Query {
     m: Matcher,
     up: Vec<Matcher>,
@@ -575,7 +575,7 @@ fn os(b: &[u8]) -> PathBuf {
     PathBuf::from(OsString::from_vec(b.to_vec()))
 }
 
-/// Print `<cursor>\t<path>` for the glue to cd to, then exit 0. `print` (-p, CDC_PRINT): the path also goes to
+/// Print `<cursor>\t<path>` for the glue to cd to, then exit 0. `print` (-p, CDJ_PRINT): the path also goes to
 /// stderr, quoted like `-l` if it holds control characters (stdout is the glue's channel).
 fn goto(ts: &[u8], p: &[u8], print: bool) -> ! {
     if print {
@@ -589,15 +589,15 @@ fn goto(ts: &[u8], p: &[u8], print: bool) -> ! {
     std::process::exit(0);
 }
 
-/// `cdc - | +`: nearest existing history entry != $PWD before/after this shell's cursor (CDC_TS).
+/// `cdj - | +`: nearest existing history entry != $PWD before/after this shell's cursor (CDJ_TS).
 fn nav(back: bool, print: bool) -> ! {
     let h = lines(&hist_file());
     if h.is_empty() {
-        fail(1, "cdc: no history");
+        fail(1, "cdj: no history");
     }
-    let cur = env("CDC_TS").map(|c| ts_num(c.as_bytes()));
+    let cur = env("CDJ_TS").map(|c| ts_num(c.as_bytes()));
     if !back && cur.is_none() {
-        fail(1, "cdc: no later existing entry in history");
+        fail(1, "cdj: no later existing entry in history");
     }
     let here = pwd();
     let ok = |l: &&Vec<u8>| {
@@ -612,7 +612,7 @@ fn nav(back: bool, print: bool) -> ! {
             let (ts, p) = split_tab(l);
             goto(ts, p, print)
         }
-        None => fail(1, &format!("cdc: no {} existing entry in history", if back { "earlier" } else { "later" })),
+        None => fail(1, &format!("cdj: no {} existing entry in history", if back { "earlier" } else { "later" })),
     }
 }
 
@@ -638,7 +638,7 @@ fn logical_ancestor(cwd: &Path, top: &Path) -> PathBuf {
 }
 
 fn default_root() -> PathBuf {
-    env("CDC_ROOT").map(PathBuf::from).unwrap_or_else(home)
+    env("CDJ_ROOT").map(PathBuf::from).unwrap_or_else(home)
 }
 
 /// Options before the operands (up to `--` or the first word not starting with `-`).
@@ -646,15 +646,15 @@ fn opts(a: &[OsString]) -> impl Iterator<Item = &[u8]> {
     a.iter().map(|o| o.as_bytes()).take_while(|o| o.len() > 1 && o[0] == b'-' && *o != b"--")
 }
 
-/// `cdc [-r] [-v] [-p|-q|-s] [-w|-a] [-g] [--] [from] name | - | +`: prints `<cursor>\t<dir>` (cursor empty for a
-/// lookup). The landed-in path also goes to stderr unless -q, -s, -w or CDC_PRINT=0 (-p: print anyway); `-w`
+/// `cdj [-r] [-v] [-p|-q|-s] [-w|-a] [-g] [--] [from] name | - | +`: prints `<cursor>\t<dir>` (cursor empty for a
+/// lookup). The landed-in path also goes to stderr unless -q, -s, -w or CDJ_PRINT=0 (-p: print anyway); `-w`
 /// (where) leaves history alone: the glue prints the path instead of changing to it.
 pub fn go(args: Vec<OsString>) -> ! {
     let mut a = args.as_slice();
     if opts(a).any(|o| o == b"-s" || o == b"--silent") {
         SILENT.store(true, std::sync::atomic::Ordering::Relaxed); // before -g or a usage error could print
     }
-    let mut print = env("CDC_PRINT").map_or(true, |v| v != "0");
+    let mut print = env("CDJ_PRINT").map_or(true, |v| v != "0");
     let (mut fresh, mut verbose, mut place, mut every, mut git, mut ended) = (false, false, false, false, None, false);
     while let Some(f) = a.first() {
         match f.as_bytes() {
@@ -665,14 +665,14 @@ pub fn go(args: Vec<OsString>) -> ! {
             b"-s" | b"--silent" => {}
             b"-w" | b"--where" => place = true,
             b"-a" | b"--all" => every = true,
-            b"-g" => git = Some(git_root().unwrap_or_else(|| fail(2, "cdc: not in a git repository"))),
+            b"-g" => git = Some(git_root().unwrap_or_else(|| fail(2, "cdj: not in a git repository"))),
             b"--" => {
                 a = &a[1..];
                 ended = true;
                 break;
             }
             o if o.len() > 1 && o[0] == b'-' => {
-                fail(2, &format!("cdc: unknown option '{}' (cdc -h)", f.to_string_lossy()))
+                fail(2, &format!("cdj: unknown option '{}' (cdj -h)", f.to_string_lossy()))
             }
             _ => break,
         }
@@ -690,27 +690,27 @@ pub fn go(args: Vec<OsString>) -> ! {
     let root_arg = git.clone().unwrap_or_else(default_root);
     let mut root = match dir_arg(root_arg.as_os_str()) {
         Some(r) => r,
-        None => fail(2, &format!("cdc: root '{}' (CDC_ROOT) is not a directory", root_arg.display())),
+        None => fail(2, &format!("cdj: root '{}' (CDJ_ROOT) is not a directory", root_arg.display())),
     };
     if a.len() >= 2 {
         if a.len() != 2 || git.is_some() {
             fail(2, USAGE);
         }
         root =
-            dir_arg(&a[0]).unwrap_or_else(|| fail(2, &format!("cdc: '{}' is not a directory", a[0].to_string_lossy())));
+            dir_arg(&a[0]).unwrap_or_else(|| fail(2, &format!("cdj: '{}' is not a directory", a[0].to_string_lossy())));
         a = &a[1..];
     }
     let name = match a.first() {
         Some(n) if !n.is_empty() => n.as_bytes().to_vec(),
         _ => fail(2, USAGE),
     };
-    let q = Query::new(&name).unwrap_or_else(|| fail(2, "cdc: an empty part in a/b (cdc -h)"));
+    let q = Query::new(&name).unwrap_or_else(|| fail(2, "cdj: an empty part in a/b (cdj -h)"));
     let t0 = std::time::Instant::now();
     let (cf, ign) = (cache_file(), ignores_abs());
     let rules = rules_env(&ign, &root);
     let cached = cached_below(&lines(&cf), &root, &q);
     let (wf, now) = (walks_file(), now_s());
-    // the cache answers if this name was walked at or above this root; past CDC_TTL (stale) it still answers
+    // the cache answers if this name was walked at or above this root; past CDJ_TTL (stale) it still answers
     // at once, and a background walk refreshes it for the next lookup (stale-while-revalidate)
     let since = if fresh { None } else { covered_since(&lines(&wf), &root, &name, now, None) };
     let stale = since.is_some_and(|t| ttl().is_some_and(|l| now.saturating_sub(t) >= l));
@@ -750,7 +750,7 @@ pub fn go(args: Vec<OsString>) -> ! {
             let age = now.saturating_sub(since);
             let age = if age < 3600 { format!("{} min", age / 60) } else { format!("{} h", age / 3600) };
             eprintln!(
-                "cdc-scan: cache, {} cached matches, {} new siblings, walked {age} ago{}, {:.3}s (cdc -r rescans)",
+                "cdj-scan: cache, {} cached matches, {} new siblings, walked {age} ago{}, {:.3}s (cdj -r rescans)",
                 valid.len(),
                 new.len(),
                 if stale { " (stale: walking again in the background)" } else { "" },
@@ -774,7 +774,7 @@ pub fn go(args: Vec<OsString>) -> ! {
         None => {
             let hits = walk_store(&root, &q, &name, &rules, now, &walk::Opts { threads: 0, quiet: silent(), verbose });
             let Some((_, first)) = hits.first() else {
-                fail(1, &format!("cdc: '{}' not found", String::from_utf8_lossy(&name)))
+                fail(1, &format!("cdj: '{}' not found", String::from_utf8_lossy(&name)))
             };
             let first = first.clone();
             if every {
@@ -808,9 +808,9 @@ fn walk_store(root: &Path, q: &Query, name: &[u8], r: &Rules, now: u64, o: &walk
     hits
 }
 
-/// The cache answered for a walk older than CDC_TTL: walk again in the background so the next lookup is current
+/// The cache answered for a walk older than CDJ_TTL: walk again in the background so the next lookup is current
 /// and this one did not wait. Detached: its own process group (Ctrl-C at the prompt does not reach it), no stdio
-/// (the glue's `$(…)` does not wait for it); it inherits the CDC_* settings, so it walks by the same rules.
+/// (the glue's `$(…)` does not wait for it); it inherits the CDJ_* settings, so it walks by the same rules.
 fn refresh_later(root: &Path, name: &[u8]) {
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
@@ -826,10 +826,10 @@ fn refresh_later(root: &Path, name: &[u8]) {
         .spawn();
 }
 
-/// `cdc-scan refresh ROOT WORD`: the background walk of `refresh_later`.
+/// `cdj-scan refresh ROOT WORD`: the background walk of `refresh_later`.
 pub fn refresh(args: Vec<OsString>) -> ! {
-    let [root, word] = &args[..] else { fail(2, "usage: cdc-scan refresh ROOT WORD") };
-    let q = Query::new(word.as_bytes()).unwrap_or_else(|| fail(2, "cdc-scan: refresh: an empty part"));
+    let [root, word] = &args[..] else { fail(2, "usage: cdj-scan refresh ROOT WORD") };
+    let q = Query::new(word.as_bytes()).unwrap_or_else(|| fail(2, "cdj-scan: refresh: an empty part"));
     let root = PathBuf::from(root);
     let ign = ignores_abs();
     let rules = rules_env(&ign, &root);
@@ -837,7 +837,7 @@ pub fn refresh(args: Vec<OsString>) -> ! {
     std::process::exit(0);
 }
 
-/// `cdc -a`: every match, newest first, as `<epoch s>\t<path shown>` (the glue formats the time, as for -H).
+/// `cdj -a`: every match, newest first, as `<epoch s>\t<path shown>` (the glue formats the time, as for -H).
 fn list_found(mut found: Vec<(SystemTime, Vec<u8>)>) -> ! {
     found.sort_by(|x, y| y.0.cmp(&x.0).then_with(|| x.1.cmp(&y.1)));
     found.dedup_by(|x, y| x.1 == y.1);
@@ -883,11 +883,11 @@ fn out_lines(ls: impl IntoIterator<Item = Vec<u8>>) {
     }
 }
 
-/// `cdc -l [substr]`
+/// `cdj -l [substr]`
 pub fn list(sub: Option<OsString>) -> ! {
     let c = lines(&cache_file());
     if c.is_empty() {
-        fail(1, "cdc: cache empty");
+        fail(1, "cdj: cache empty");
     }
     let sub = sub.map(|s| s.into_vec()).unwrap_or_default();
     out_lines(c.iter().filter(|p| sub.is_empty() || p.windows(sub.len()).any(|w| w == sub.as_slice())).map(|p| {
@@ -902,7 +902,7 @@ pub fn list(sub: Option<OsString>) -> ! {
 
 const HIST_DEFAULT: usize = 20;
 
-/// The n of `cdc -H [n]`: a positive whole number, else the default with a warning that says what to type instead.
+/// The n of `cdj -H [n]`: a positive whole number, else the default with a warning that says what to type instead.
 fn hist_count(arg: Option<&OsStr>) -> usize {
     let Some(a) = arg else { return HIST_DEFAULT };
     match a.to_str().and_then(|s| s.parse::<usize>().ok()) {
@@ -910,26 +910,26 @@ fn hist_count(arg: Option<&OsStr>) -> usize {
         _ => {
             let shown = String::from_utf8_lossy(&show(a.as_bytes())).into_owned(); // escaped, like every path (S5)
             eprintln!(
-                "cdc: -H takes a count: '{shown}' is not a positive number; showing the last {HIST_DEFAULT} \
-                 (e.g. cdc -H 50)"
+                "cdj: -H takes a count: '{shown}' is not a positive number; showing the last {HIST_DEFAULT} \
+                 (e.g. cdj -H 50)"
             );
             HIST_DEFAULT
         }
     }
 }
 
-/// `cdc -H [n]` raw: `<mark>\t<epoch s>\t<path shown>`; the glue formats the local time.
+/// `cdj -H [n]` raw: `<mark>\t<epoch s>\t<path shown>`; the glue formats the local time.
 pub fn hist(n: Option<OsString>) -> ! {
     let h = lines(&hist_file());
     if h.is_empty() {
-        fail(1, "cdc: no history");
+        fail(1, "cdj: no history");
     }
     let n = hist_count(n.as_deref());
     if n < h.len() {
-        // stderr: `cdc -H | grep` stays clean; the glue prints the list after this, so it reads as a header
-        eprintln!("cdc: the last {n} of {} history entries (cdc -H <n>: the last n)", h.len());
+        // stderr: `cdj -H | grep` stays clean; the glue prints the list after this, so it reads as a header
+        eprintln!("cdj: the last {n} of {} history entries (cdj -H <n>: the last n)", h.len());
     }
-    let cur = env("CDC_TS").map(|c| c.into_vec());
+    let cur = env("CDJ_TS").map(|c| c.into_vec());
     out_lines(h[h.len() - n.min(h.len())..].iter().map(|l| {
         let (ts, p) = split_tab(l);
         let mark = if cur.as_deref() == Some(ts) { b'>' } else { b' ' };
@@ -954,7 +954,7 @@ pub fn pick() -> ! {
     std::process::exit(0);
 }
 
-/// `complete <words after cdc, the last being the word under the cursor>`: names, one per line; exit 3 asks the
+/// `complete <words after cdj, the last being the word under the cursor>`: names, one per line; exit 3 asks the
 /// glue to complete directory paths instead (the first positional word looks like a path: it may be <from>).
 pub fn complete(words: Vec<OsString>) -> ! {
     let (cur, before) = match words.split_last() {
@@ -1044,7 +1044,7 @@ mod tests {
     use super::*;
 
     fn tmp(tag: &str) -> PathBuf {
-        let t = std::env::temp_dir().join(format!("cdc-core-{tag}-{}", std::process::id()));
+        let t = std::env::temp_dir().join(format!("cdj-core-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&t);
         std::fs::create_dir_all(&t).unwrap();
         t
@@ -1146,7 +1146,7 @@ mod tests {
         assert_eq!(c("/h/a/b/c", b"src", day), Some(99_000)); // newest covering record
         assert_eq!(c("/hx", b"src", day), None); // a sibling root, not below /h
         assert_eq!(c("/h", b"lib", day), None); // expired
-        assert_eq!(c("/h", b"lib", None), Some(1)); // CDC_TTL=0: never expires
+        assert_eq!(c("/h", b"lib", None), Some(1)); // CDJ_TTL=0: never expires
         assert_eq!(c("/h", b"doc", None), None);
         std::fs::remove_dir_all(&t).unwrap();
     }
