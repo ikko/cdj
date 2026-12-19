@@ -2,7 +2,7 @@
 # install.sh – install, upgrade or remove cdj for the current user. Idempotent: rerunning changes nothing.
 #   bash install.sh [-y] [--update] [--prefix DIR] [--rc FILE] [--uninstall [--purge]] [-h]
 # An existing different install is upgraded after a [Y/n] prompt; -y answers yes. Without a TTY and without -y
-# an upgrade is refused (exit 3), so scripts never change an install silently. Shells: bash, and zsh if installed.
+# an upgrade is refused (exit 3), so scripts never change an install silently. Shells: bash, zsh and fish if installed.
 # Outside a checkout (curl ... | bash, the installed copy) or with --update (cdj -u): fetches the latest cdj from
 # where the install came from (its SOURCE: a git URL or a release archive) and installs it, without asking.
 # An existing install is updated where it is (found through the rc block), never a second one beside it.
@@ -17,7 +17,7 @@ SELF=${BASH_SOURCE[0]-}   # empty when piped (curl ... | bash): then there is no
 SRC=; [ -z "$SELF" ] || SRC=$(cd -- "$(dirname -- "$SELF")" && pwd)
 PREFIX=${CDJ_PREFIX:-${XDG_DATA_HOME:-$HOME/.local/share}/cdj}; prefix_set=${CDJ_PREFIX:+1}
 OS=$(uname -s)
-RC=${CDJ_RC-}   # one rc file (its glue chosen by name: *zsh* -> zsh); default: every shell's own rc, see rcs()
+RC=${CDJ_RC-}   # one rc file (its glue chosen by name: *zsh* -> zsh, *fish* -> fish); default: every shell's own rc, see rcs()
 url_set=${CDJ_URL:+1}
 CDJ_URL=${CDJ_URL:-https://github.com/ikko/cdj/releases/latest/download/cdj.tar.gz}   # release archive
 GIT_URL=https://github.com/ikko/cdj.git   # fallback while there is no release (needs a public repository)
@@ -43,12 +43,14 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -z "$purge" ] || [ -n "$uninstall" ] || die 2 "--purge goes with --uninstall"
-rcs_all() { # "<rc file>\t<shell>" lines: --rc, else bash's rc and, if zsh is installed (or has an rc), zsh's
-  if [ -n "$RC" ]; then case ${RC##*/} in *zsh*) printf '%s\tzsh\n' "$RC";; *) printf '%s\tbash\n' "$RC";; esac; return; fi
+rcs_all() { # "<rc file>\t<shell>" lines: --rc, else bash's rc and, if zsh / fish is installed (or has our file), theirs
+  if [ -n "$RC" ]; then case ${RC##*/} in *zsh*) printf '%s\tzsh\n' "$RC";; *fish*) printf '%s\tfish\n' "$RC";; *) printf '%s\tbash\n' "$RC";; esac; return; fi
   # macOS terminals start LOGIN shells: bash reads ~/.bash_profile there, not ~/.bashrc
   printf '%s\tbash\n' "$HOME/$([ "$OS" = Darwin ] && echo .bash_profile || echo .bashrc)"
   local z=${ZDOTDIR:-$HOME}/.zshrc
   if command -v zsh >/dev/null || [ -f "$z" ] || [ -n "$uninstall" ]; then printf '%s\tzsh\n' "$z"; fi
+  local f=${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/cdj.fish   # fish reads conf.d/*.fish at start: a file of ours
+  if command -v fish >/dev/null || [ -f "$f" ]; then printf '%s\tfish\n' "$f"; fi
 }
 rcs() { # a fetched copy run by --update (below) refreshes the rc files that have our block and adds none
   local l k; l=$(rcs_all)
@@ -106,6 +108,7 @@ if [ -n "$uninstall" ]; then
   while IFS=$'\t' read -r rc sh; do
     grep -qFx "$BEGIN" "$rc" 2>/dev/null || continue
     found=1; rc_write "$rc" "$(rc_without_block "$rc")"; say "removed the block in $rc"
+    if [ "$sh" = fish ] && [ -z "$(tr -d '[:space:]' <"$rc" 2>/dev/null)" ]; then rm -f -- "$rc"; fi   # fish: our own file
   done < <(rcs)
   if [ -n "$found" ]; then rm -rf -- "$PREFIX"; say "removed $PREFIX (open a new shell)"; else say "not installed"; fi
   # what cdj wrote while it was used (the engine's defaults, scanner/src/core.rs): named, and removed only on request
@@ -230,7 +233,7 @@ bin=
   d=''; sum=$(grep " $f\$" "$SRC/dist/SHA256SUMS" 2>/dev/null | cut -d' ' -f1 || true)   # no dist/: empty
   # a checkout whose sources changed since dist/ was built (same VERSION): its binaries are stale, do not use them
   if [ -n "$sum" ] && [ -r "$SRC/dist/SOURCES" ] && [ -d "$SRC/scanner/src" ] && [ "$(cat "$SRC/dist/SOURCES")" != \
-       "$( (cd "$SRC" && cat scanner/Cargo.toml scanner/Cargo.lock scanner/src/*.rs shell/cdj.bash shell/cdj.zsh) | sha256)" ]; then
+       "$( (cd "$SRC" && cat scanner/Cargo.toml scanner/Cargo.lock scanner/src/*.rs shell/cdj.bash shell/cdj.zsh shell/cdj.fish) | sha256)" ]; then
     say "dist/ was built from other sources: not used"; sum=''
   fi
   if [ -n "$sum" ] && [ -f "$SRC/dist/$f" ]; then d=$(mktemp -d); junk+=("$d"); cp "$SRC/dist/$f" "$d/cdj-scan"; chmod +x "$d/cdj-scan"; fi
@@ -251,7 +254,7 @@ bin=
 
 eq() { [ -f "$2" ] && [ "$(cksum <"$1")" = "$(cksum <"$2")" ]; }   # cksum is coreutils; cmp (diffutils) is often absent
 same() { # installed tree equals what would be installed
-  eq "$SRC/shell/cdj.bash" "$PREFIX/cdj.bash" && eq "$SRC/shell/cdj.zsh" "$PREFIX/cdj.zsh" \
+  eq "$SRC/shell/cdj.bash" "$PREFIX/cdj.bash" && eq "$SRC/shell/cdj.zsh" "$PREFIX/cdj.zsh" && eq "$SRC/shell/cdj.fish" "$PREFIX/cdj.fish" \
     && eq "$SRC/man/man1/cdj.1" "$PREFIX/man/man1/cdj.1" && eq "$bin" "$PREFIX/cdj-scan" && [ "$old" = "$new" ] \
     && eq "$SRC/install.sh" "$PREFIX/install.sh" && [ "$(cat "$PREFIX/SOURCE" 2>/dev/null)" = "$source" ] \
     && [ "$(cat "$PREFIX/REVISION" 2>/dev/null)" = "$revision" ]
@@ -268,7 +271,7 @@ fi
 if [ -z "$old" ] || ! same; then   # stage, then swap: a failed copy never leaves a half-installed tree
   tmp=$PREFIX.new.$$; rm -rf -- "$tmp"; mkdir "$tmp"
   junk+=("$tmp")
-  cp "$SRC/shell/cdj.bash" "$SRC/shell/cdj.zsh" "$SRC/VERSION" "$SRC/install.sh" "$tmp/"; cp "$bin" "$tmp/cdj-scan"
+  cp "$SRC/shell/cdj.bash" "$SRC/shell/cdj.zsh" "$SRC/shell/cdj.fish" "$SRC/VERSION" "$SRC/install.sh" "$tmp/"; cp "$bin" "$tmp/cdj-scan"
   printf '%s\n' "$source" >"$tmp/SOURCE"; printf '%s\n' "$revision" >"$tmp/REVISION"
   mkdir -p "$tmp/man/man1"; cp "$SRC/man/man1/cdj.1" "$tmp/man/man1/"
   rm -rf -- "$PREFIX"; mv -- "$tmp" "$PREFIX"
@@ -277,6 +280,10 @@ fi
 
 while IFS=$'\t' read -r rc sh; do
   q=$(printf '%q' "$PREFIX/cdj.$sh")   # quoted for the shell: a PREFIX with " or $( cannot inject code into the rc
+  line="[ -r $q ] && . $q"
+  if [ "$sh" = fish ]; then   # fish quotes differently: '…' with \ and ' escaped by a \
+    q=${PREFIX//\\/\\\\}/cdj.fish; q=${q//\'/\\\'}; line="test -r '$q'; and source '$q'"
+  fi
   rest=$(rc_without_block "$rc")
   # login bash reads only the first of ~/.bash_profile ~/.bash_login ~/.profile: a new ~/.bash_profile must keep
   # loading the one read until now (rustup, for one, puts cargo's PATH in ~/.profile). Outside the block: it stays.
@@ -287,7 +294,7 @@ while IFS=$'\t' read -r rc sh; do
   fi
   rc_write "$rc" "${rest:+$rest
 }$BEGIN
-[ -r $q ] && . $q
+$line
 $END"
 done < <(rcs)
 # History from before 0.1.0 may be group/world readable; new ones are created 0600 (SECURITY.md S2)
@@ -303,6 +310,7 @@ clash() { # $1 = rc, $2 = shell
   # ignores its SIGTERM (macOS + brew coreutils: hung forever). macOS has no setsid: perl's, with alarm as the limit.
   if command -v setsid >/dev/null; then t=(setsid); command -v timeout >/dev/null && t+=(timeout 10)
   elif command -v perl >/dev/null; then t=(perl -MPOSIX -e 'POSIX::setsid(); alarm 10; exec @ARGV or exit 127' --); fi
+  [ "$2" != fish ] || return 0   # conf.d: our own file, nothing of the user's to compare against
   if [ "$2" = zsh ]; then
     command -v zsh >/dev/null || return 0
     rc_without_block "$1" >"$d/.zshrc"

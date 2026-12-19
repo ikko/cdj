@@ -17,6 +17,7 @@ else for _CDJ_SCAN in $_CDJ_DIR/cdj-scan $_CDJ_DIR/../scanner/target/release/cdj
     [[ ":${MANPATH-}:" == *":$m:"* ]] || export MANPATH="$m:${MANPATH-}"; break
   done
 }
+typeset -g _CDJ_CMD=cdj   # this command's name (cdj-scan init zsh --cmd NAME renames it; -u reloads it so)
 typeset -g _CDJ_LAST=${_CDJ_LAST-$PWD} _CDJ_TS=${_CDJ_TS-}   # last dir recorded by this shell; history cursor
 
 _cdj() { CDJ_PWD=$PWD CDJ_TS=$_CDJ_TS command $_CDJ_SCAN "$@"; }
@@ -28,7 +29,7 @@ _cdj_prompt() { # precmd hook: log directory changes made by plain `cd` (cdj set
 
 function cdj {   # `function` form: the `alias cdj` below would otherwise expand here when sourced again
   emulate -L zsh
-  local o m s p t w=
+  local o p w=
   case $1 in
     -h|--help) _cdj help; return;;
     -l) _cdj list "${@:2}"; return;;
@@ -36,10 +37,9 @@ function cdj {   # `function` form: the `alias cdj` below would otherwise expand
     -u) # update from where install.sh installed it, load the new glue here, then go on with the rest
         [[ -r $_CDJ_DIR/install.sh ]] || { print -u2 "cdj: -u: not installed by install.sh (a package: update with its manager)"; return 1; }
         _CDJ_RELOAD=1 command bash $_CDJ_DIR/install.sh --update --prefix $_CDJ_DIR || return
-        . $_CDJ_DIR/cdj.zsh || return; shift; (( ! $# )) || cdj "$@"; return;;
-    -H) o=$(_cdj hist "${@:2}") || return
-        zmodload -F zsh/datetime b:strftime
-        while IFS=$'\t' read -r m s p; do strftime -s t '%F %R' $s; print -r -- "$m $t  $p"; done <<<$o; return;;
+        if [[ _$_CDJ_CMD == _cdj ]]; then . $_CDJ_DIR/cdj.zsh; else eval "$(command $_CDJ_SCAN init zsh --cmd $_CDJ_CMD)"; fi || return
+        shift; (( ! $# )) || cdj "$@"; return;;
+    -H) _cdj hist "${@:2}"; return;;
   esac
   # pick: history newest first, then the cache. `command -v` searches PATH now; $commands is the table zsh filled
   # earlier, so an fzf installed since would be missed until rehash
@@ -48,9 +48,8 @@ function cdj {   # `function` form: the `alias cdj` below would otherwise expand
     builtin cd -- "$p" && _cdj hist-add "$PWD" && _CDJ_LAST=$PWD && _CDJ_TS=; return
   fi
   for p; do case $p in -w|--where) w=1;; -a|--all) w=a; break;; --) break;; -?*) ;; *) break;; esac; done
+  [[ $w != a ]] || { _cdj go "$@"; return; }   # -a: the list, as cdj-scan formats it
   o=$(_cdj go "$@") || return   # "<cursor>\t<dir>"; Ctrl-C here leaves $PWD untouched
-  [[ $w != a ]] || { zmodload -F zsh/datetime b:strftime
-    while IFS=$'\t' read -r s p; do strftime -s t '%F %R' $s; print -r -- "$t  $p"; done <<<$o; return; }
   if [[ -n $w ]]; then   # -w: where, not there. Raw for $(…); quoted on a terminal if it holds control characters (S5)
     p=${o#*$'\t'}; if [[ -t 1 && $p == *[[:cntrl:]]* ]]; then print -r -- ${(q+)p}; else print -r -- $p; fi; return
   fi

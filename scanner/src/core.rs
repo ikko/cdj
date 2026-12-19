@@ -21,10 +21,10 @@ pub const HIST_KEEP: usize = 1000;
 pub const WALKS_MAX: usize = 1000; // walk records kept (one per root + name)
 pub const WALK_KEEP: usize = 100; // newest matches of one walk that enter the cache: `lib` must not evict everything
 const USAGE: &str =
-    "usage: cdj [-r] [-v] [-p|-q|-s] [-w|-a] [<from> | -g] <name|pattern> | cdj [-q|-s] - | + | -u | -l | -H | -i | -h";
+    "usage: cdj [-r] [-v] [-p|-q|-s] [-w|-a|-c|-N] [<from> | -g] <name|pattern> | cdj [-q|-s|-w] <path> | ^[name] | - | + | -u | -l | -H | -i | -h";
 const OPTIONS: &[&str] = &[
-    "-r", "-g", "-v", "-p", "-q", "-s", "-w", "-a", "-u", "-l", "-H", "-i", "-h", "--quiet", "--silent", "--where",
-    "--all", "--help", "--",
+    "-r", "-g", "-v", "-p", "-q", "-s", "-w", "-a", "-c", "-u", "-l", "-H", "-i", "-h", "--quiet", "--silent",
+    "--where", "--all", "--choose", "--help", "--",
 ];
 
 /// Built-in ignores: VCS metadata, package stores, build caches and toolchain homes whose NAME is unambiguous; the
@@ -56,12 +56,14 @@ _opam .opam
 /// macOS: ~/Library is application state too, and most of a home's directories (81% on the test Mac).
 const BUILTIN_IGNORES_OS: &str = if cfg!(target_os = "macos") { "~/Library" } else { "" };
 
-pub const HELP: &str = r#"cdj – cd, jump to the most recently modified one (shell function + cdj-scan; bash and zsh). man cdj
+pub const HELP: &str = r#"cdj – cd, jump to the most recently modified one (shell function + cdj-scan; bash, zsh, fish). man cdj
 
 USAGE
   cdj [from] <name>    cd to the NEWEST (by mtime) directory below <from> named <name> or <name>.*, and print it
                          <from> is an existing directory (default $CDJ_ROOT, else $HOME):  cdj . folder = below $PWD,
                          cdj ~/code app, cdj .. x.   cdj folder.1 -> .../folder.1   cdj folder -> .../folder.2 (newest)
+                         Where you are is skipped: the next newest is taken (the directory you work in is usually
+                         the newest itself); the only match stays
   cdj [from] <pattern> the same with * (any letters) and ? (one letter), matched by cdj, not the shell:
                          cdj *dmz* -> .../lab-dmz-config.   In scripts (no alias there) quote it: cdj '*dmz*'
   cdj [from] a/b/<name> the same, below a directory matching a and, deeper, one matching b (any depth):
@@ -73,8 +75,14 @@ USAGE
   cdj -q, --quiet ...  do not print the directory landed in (CDJ_PRINT=0: never; cdj -p ...: print anyway)
   cdj -s, --silent ... nothing on stderr: no path, progress, -v summary or error; the exit code tells
   cdj -w, --where ...  print the directory on stdout instead of changing to it (not logged): vim "$(cdj -w app)/x"
-  cdj -a, --all ...    list every match, newest first, with its mtime; stays here (the first line is where cdj goes)
+  cdj -a, --all ...    list every match, numbered, newest first, with its mtime; stays here
+  cdj -N ...           the N-th newest match, as -a numbers them: cdj -2 app (here counts: -1 is the newest)
+  cdj -c, --choose ... choose among the matches with fzf (numbered, newest first, with mtime); one match: no fzf
                          Options combine (cdj -r -g -q src) and apply to - and + too; the fzf picker stays silent
+  cdj <path>           a path is a path: /x, ./x, ../x, . and .. (and ~/x, which the shell makes /home/you/x) are
+                         changed to as given, and logged; -w, -q, -s apply
+  cdj ^[name]          up: the nearest directory above here whose name matches (a name or a pattern; smart case);
+                         ^ alone: the parent.  cdj ^app from app/src/lib -> app;  ^<TAB> completes the names above
   cdj -u [args]        update cdj from where install.sh installed it (git or the GitHub release), load it in this
                          shell, then run 'cdj args' if given. Rerunning install.sh does the same: it updates in place.
                          A package updates with its manager
@@ -90,7 +98,8 @@ USAGE
                          <from>, or after -g from the git root
 
 HOW IT WORKS
-  1. Cache lookup: cached dirs below the root named <name>|<name>.*; vanished or ignored ones are purged; newest wins.  ~ms
+  1. Cache lookup (~ms): cached dirs below the root named <name>|<name>.*; vanished or ignored ones are purged;
+     newest wins.
      Used if <name> was walked at or above this root. A walk older than CDJ_TTL (default 1h) still answers at
      once, and a background walk refreshes the cache for the next lookup. A new sibling of a cached match
      (folder.3 next to folder.2) is seen at once: its parent changed since that walk.
@@ -120,7 +129,8 @@ IGNORE
 OWNERSHIP
   Only directories owned by you or by root can be the answer. Below another user's directory (under the search
   root) yours count only if its group is one of your supplementary groups (a shared project directory; your
-  primary group does not count): a directory's owner can swap what is in it. This stops name squatting in shared trees (cdj /tmp build). CDJ_ANY_OWNER=1 lifts it.
+  primary group does not count): a directory's owner can swap what is in it. This stops name squatting in shared
+  trees (cdj /tmp build). CDJ_ANY_OWNER=1 lifts it.
 
 HISTORY
   Every successful 'cdj <name>' and, via the prompt hook, every plain 'cd' is appended to a file shared by all
@@ -143,8 +153,11 @@ FILES / ENV
   CDJ_PRINT=0                           do not print the directory landed in (as -q; default: print)
                                         (switches CDJ_ANY_OWNER, CDJ_XDEV: unset, empty or 0 = off)
 
-SETUP  install.sh sources the glue from ~/.bashrc / ~/.zshrc. Without it (a package, cargo build), one line:
-  eval "$(cdj-scan init bash)"   in ~/.bashrc        eval "$(cdj-scan init zsh)"   in ~/.zshrc
+SETUP  install.sh sources the glue from ~/.bashrc, ~/.zshrc and fish's conf.d/cdj.fish. Without it (a package,
+  cargo build), one line:  eval "$(cdj-scan init bash)" in ~/.bashrc,  eval "$(cdj-scan init zsh)" in ~/.zshrc,
+  cdj-scan init fish | source  in ~/.config/fish/config.fish.  Another name for the command: init bash --cmd j
+  (then j app; for a cdj taken by something else). fish < 4.0 expands * itself: quote patterns there, cdj '*dmz*'.
+  The fzf pickers (cdj, cdj -c) take your FZF_DEFAULT_OPTS.
   Remove: install.sh --uninstall (keeps and names the four files above; --purge removes them too).
 
 EXIT  0 ok · 1 not found / nothing to navigate · 2 usage
@@ -155,22 +168,27 @@ LIMITS  paths containing a newline are skipped (a line-based cache cannot hold t
 
 const GLUE_BASH: &str = include_str!("../../shell/cdj.bash");
 const GLUE_ZSH: &str = include_str!("../../shell/cdj.zsh");
+const GLUE_FISH: &str = include_str!("../../shell/cdj.fish");
 const INIT_MARK: &str = "# @init:";
 
-/// The glue for `eval "$(cdj-scan init bash|zsh)"`. A sourced glue finds the engine (and man page) from its own
-/// path; an eval'd one has none, so the marked `_CDJ_DIR=` line gets this binary's directory, single-quoted.
+/// The glue for `eval "$(cdj-scan init bash|zsh)"` (fish: `| source`). A sourced glue finds the engine (and man
+/// page) from its own path; an eval'd one has none, so the marked line gets this binary's directory, single-quoted:
+/// `_CDJ_DIR='…'` (sh: a ' as '\''), or fish's `set -g _CDJ_DIR '…'` (a \ or ' escaped by a \).
 pub fn init_glue(glue: &str, dir: &[u8]) -> Vec<u8> {
     let mut o = Vec::new();
     for l in glue.split_inclusive('\n') {
-        match (l.contains(INIT_MARK), l.find('=')) {
-            (true, Some(eq)) => {
-                o.extend_from_slice(&l.as_bytes()[..=eq]);
+        let fish = l.starts_with("set -g ");
+        let head = if fish { l.match_indices(' ').nth(2).map(|(i, _)| i) } else { l.find('=') };
+        match (l.contains(INIT_MARK), head) {
+            (true, Some(h)) => {
+                o.extend_from_slice(&l.as_bytes()[..=h]);
                 o.push(b'\'');
                 for &c in dir {
-                    if c == b'\'' {
-                        o.extend_from_slice(b"'\\''")
-                    } else {
-                        o.push(c)
+                    match c {
+                        b'\'' if fish => o.extend_from_slice(b"\\'"),
+                        b'\\' if fish => o.extend_from_slice(b"\\\\"),
+                        b'\'' => o.extend_from_slice(b"'\\''"),
+                        _ => o.push(c),
                     }
                 }
                 o.extend_from_slice(b"'\n");
@@ -181,16 +199,54 @@ pub fn init_glue(glue: &str, dir: &[u8]) -> Vec<u8> {
     o
 }
 
-pub fn init(sh: Option<OsString>) -> ! {
-    let glue = match sh.as_deref().and_then(|s| s.to_str()) {
-        Some("bash") => GLUE_BASH,
-        Some("zsh") => GLUE_ZSH,
-        _ => fail(2, "usage: eval \"$(cdj-scan init bash)\"   (or zsh)"),
+/// `init bash|zsh|fish [--cmd NAME]`: the glue, its command named NAME instead of cdj (`--cmd j`: `j app`), as
+/// zoxide's `--cmd`; for a name taken by something else (npm's cdj defines one too).
+pub fn init(args: Vec<OsString>) -> ! {
+    const USE: &str =
+        "usage: eval \"$(cdj-scan init bash [--cmd NAME])\"   (or zsh; fish: cdj-scan init fish | source)";
+    let a: Vec<&str> = args.iter().map(|s| s.to_str().unwrap_or("")).collect();
+    let (sh, cmd) = match a.as_slice() {
+        [sh] => (*sh, "cdj"),
+        [sh, "--cmd", c] if valid_cmd(c) => (*sh, *c),
+        _ => fail(2, USE),
+    };
+    let glue = match sh {
+        "bash" => GLUE_BASH,
+        "zsh" => GLUE_ZSH,
+        "fish" => GLUE_FISH,
+        _ => fail(2, USE),
     };
     let exe = std::env::current_exe().unwrap_or_else(|e| fail(1, &format!("cdj-scan: {e}")));
     let dir = exe.parent().unwrap_or(Path::new("/"));
-    let _ = std::io::stdout().write_all(&init_glue(glue, dir.as_os_str().as_bytes()));
+    let glue = rename_cmd(glue, cmd);
+    let _ = std::io::stdout().write_all(&init_glue(&glue, dir.as_os_str().as_bytes()));
     std::process::exit(0);
+}
+
+/// A command name the three shells take as a function name without quoting.
+pub fn valid_cmd(c: &str) -> bool {
+    c.chars().next().is_some_and(|f| f.is_ascii_alphabetic() || f == '_')
+        && c.chars().all(|x| x.is_ascii_alphanumeric() || x == '_')
+}
+
+/// The glue with its command `cdj` called `cmd`: every `cdj` that stands alone as a word (the function, its alias,
+/// completion registration, messages), not the internals (`_cdj_*`, `$_CDJ_*`), the engine (`cdj-scan`) or files
+/// (`cdj.bash`).
+pub fn rename_cmd(glue: &str, cmd: &str) -> String {
+    if cmd == "cdj" {
+        return glue.to_string();
+    }
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || "_-./$".contains(c));
+    let mut o = String::with_capacity(glue.len());
+    let mut rest = glue;
+    while let Some(i) = rest.find("cdj") {
+        let (before, after) = (rest[..i].chars().next_back().or(o.chars().next_back()), rest[i + 3..].chars().next());
+        o.push_str(&rest[..i]);
+        o.push_str(if word(before) || word(after) { "cdj" } else { cmd });
+        rest = &rest[i + 3..];
+    }
+    o.push_str(rest);
+    o
 }
 
 /// `-s`: nothing on stderr, the exit code speaks (set before anything could be printed).
@@ -656,6 +712,7 @@ pub fn go(args: Vec<OsString>) -> ! {
     }
     let mut print = env("CDJ_PRINT").map_or(true, |v| v != "0");
     let (mut fresh, mut verbose, mut place, mut every, mut git, mut ended) = (false, false, false, false, None, false);
+    let (mut nth, mut choose) = (None::<usize>, false);
     while let Some(f) = a.first() {
         match f.as_bytes() {
             b"-r" => fresh = true,
@@ -665,6 +722,22 @@ pub fn go(args: Vec<OsString>) -> ! {
             b"-s" | b"--silent" => {}
             b"-w" | b"--where" => place = true,
             b"-a" | b"--all" => every = true,
+            b"-c" | b"--choose" => choose = true,
+            o if o.len() > 1 && o[0] == b'-' && o[1..].iter().all(u8::is_ascii_digit) => {
+                nth = Some(
+                    std::str::from_utf8(&o[1..]).ok().and_then(|n| n.parse().ok()).filter(|&n| n > 0).unwrap_or_else(
+                        || {
+                            fail(
+                                2,
+                                &format!(
+                                    "cdj: '{}': -N counts from 1 (-1 the newest, -2 the next)",
+                                    f.to_string_lossy()
+                                ),
+                            )
+                        },
+                    ),
+                );
+            }
             b"-g" => git = Some(git_root().unwrap_or_else(|| fail(2, "cdj: not in a git repository"))),
             b"--" => {
                 a = &a[1..];
@@ -679,12 +752,34 @@ pub fn go(args: Vec<OsString>) -> ! {
         a = &a[1..];
     }
     let (print, verbose) = (print && !place && !every && !silent(), verbose && !silent());
+    let plain = !(fresh || every || choose || git.is_some() || nth.is_some()); // only -w -q -s -p -v
     if let (false, [d]) = (ended, a) {
-        if d == "-" || d == "+" {
-            if fresh || every || git.is_some() {
+        let w = d.as_bytes();
+        if w == b"-" || w == b"+" {
+            if !plain {
                 fail(2, USAGE);
             }
-            nav(d == "-", print);
+            nav(w == b"-", print);
+        }
+        // a path is a path: plain cd (`cdj ..`, `cdj ./x`, `cdj ~/x` arrives as /home/u/x); a name never starts so
+        if w == b"." || w == b".." || w.starts_with(b"/") || w.starts_with(b"./") || w.starts_with(b"../") {
+            if !plain {
+                fail(2, USAGE);
+            }
+            let d = normalize(&pwd(), Path::new(d));
+            if !d.is_dir() {
+                fail(1, &format!("cdj: '{}' is not a directory", d.display()));
+            }
+            arrive(d.as_os_str().as_bytes(), place, print);
+        }
+        if let Some(n) = w.strip_prefix(b"^") {
+            if !plain {
+                fail(2, USAGE);
+            }
+            match ancestor(&pwd(), n) {
+                Some(d) => arrive(d.as_os_str().as_bytes(), place, print),
+                None => fail(1, &format!("cdj: no directory above here matches '{}'", String::from_utf8_lossy(n))),
+            }
         }
     }
     let root_arg = git.clone().unwrap_or_else(default_root);
@@ -714,11 +809,7 @@ pub fn go(args: Vec<OsString>) -> ! {
     // at once, and a background walk refreshes it for the next lookup (stale-while-revalidate)
     let since = if fresh { None } else { covered_since(&lines(&wf), &root, &name, now, None) };
     let stale = since.is_some_and(|t| ttl().is_some_and(|l| now.saturating_sub(t) >= l));
-    let mut best: Option<(SystemTime, Vec<u8>)> = None;
-    let mut found: Vec<(SystemTime, Vec<u8>)> = Vec::new(); // -a: every valid match
-    let better = |best: &Option<(SystemTime, Vec<u8>)>, t: SystemTime, p: &Vec<u8>| {
-        best.as_ref().map_or(true, |(bt, bp)| t > *bt || (t == *bt && p < bp))
-    };
+    let mut found: Vec<(SystemTime, Vec<u8>)> = Vec::new(); // every valid match the cache or the walk knows
     if fresh {
         cache_del(&cf, &cached);
     } else if let (Some(since), false) = (since, cached.is_empty()) {
@@ -726,12 +817,7 @@ pub fn go(args: Vec<OsString>) -> ! {
         for p in cached {
             match walk::verdict(&root, &os(&p), &rules) {
                 Verdict::Valid(t) => {
-                    if better(&best, t, &p) {
-                        best = Some((t, p.clone()));
-                    }
-                    if every {
-                        found.push((t, p.clone()));
-                    }
+                    found.push((t, p.clone()));
                     valid.push(p);
                 }
                 Verdict::Purge => dead.push(p),
@@ -740,12 +826,8 @@ pub fn go(args: Vec<OsString>) -> ! {
         }
         cache_del(&cf, &dead);
         let new = new_siblings(&valid, since, &root, &q, &rules);
-        for (t, p) in &new {
-            if better(&best, *t, p) {
-                best = Some((*t, p.clone()));
-            }
-        }
-        if verbose && best.is_some() {
+        found.extend(new.iter().cloned());
+        if verbose && !found.is_empty() {
             // -v must say how the answer was found also when no walk ran (the walk prints its own summary)
             let age = now.saturating_sub(since);
             let age = if age < 3600 { format!("{} min", age / 60) } else { format!("{} h", age / 3600) };
@@ -757,39 +839,141 @@ pub fn go(args: Vec<OsString>) -> ! {
                 t0.elapsed().as_secs_f64()
             );
         }
-        if every {
-            found.extend(new.iter().cloned());
-        }
         if !new.is_empty() {
             cache_add(&cf, &new.into_iter().map(|(_, p)| p).collect::<Vec<_>>());
         }
     }
-    let target = match best {
-        Some((_, p)) => {
-            if stale {
-                refresh_later(&root, &name);
-            }
-            p
+    if !found.is_empty() {
+        if stale {
+            refresh_later(&root, &name);
         }
-        None => {
-            let hits = walk_store(&root, &q, &name, &rules, now, &walk::Opts { threads: 0, quiet: silent(), verbose });
-            let Some((_, first)) = hits.first() else {
-                fail(1, &format!("cdj: '{}' not found", String::from_utf8_lossy(&name)))
-            };
-            let first = first.clone();
-            if every {
-                found = hits;
-            }
-            first
+    } else {
+        found = walk_store(&root, &q, &name, &rules, now, &walk::Opts { threads: 0, quiet: silent(), verbose });
+        if found.is_empty() {
+            fail(1, &format!("cdj: '{}' not found", String::from_utf8_lossy(&name)));
         }
-    };
+    }
+    found.sort_by(|x, y| y.0.cmp(&x.0).then_with(|| x.1.cmp(&y.1)));
+    found.dedup_by(|x, y| x.1 == y.1);
     if every {
         list_found(found);
     }
-    if !place {
-        hist_add(&hist_file(), &target);
+    let target = if choose {
+        choose_one(&found, &name)
+    } else if let Some(n) = nth {
+        match found.get(n - 1) {
+            Some((_, p)) => p.clone(),
+            None => {
+                fail(1, &format!("cdj: '{}' has {} match(es), not {n} (cdj -a lists them)", show_s(&name), found.len()))
+            }
+        }
+    } else {
+        pick_newest(&found, pwd().as_os_str().as_bytes())
+    };
+    arrive(&target, place, print)
+}
+
+/// The answer of a lookup: the newest match that is not where you are (you asked to go somewhere: the directory you
+/// work in usually has the newest mtime itself), else that one (the only match). `found` is newest first.
+pub fn pick_newest(found: &[(SystemTime, Vec<u8>)], here: &[u8]) -> Vec<u8> {
+    found.iter().map(|(_, p)| p).find(|p| p.as_slice() != here).unwrap_or(&found[0].1).clone()
+}
+
+/// The nearest directory above `here` whose name matches `name` (a name or a pattern, smart case); empty: the parent.
+pub fn ancestor(here: &Path, name: &[u8]) -> Option<PathBuf> {
+    if name.is_empty() {
+        return here.parent().map(Path::to_path_buf);
     }
-    goto(b"", &target, print)
+    let m = Matcher::name(name.to_vec());
+    here.ancestors().skip(1).find(|a| a.file_name().is_some_and(|n| m.is_match(n.as_bytes()))).map(Path::to_path_buf)
+}
+
+/// Go to `p`: logged in the history unless -w, then printed for the glue.
+fn arrive(p: &[u8], place: bool, print: bool) -> ! {
+    if !place {
+        hist_add(&hist_file(), p);
+    }
+    goto(b"", p, print)
+}
+
+fn show_s(b: &[u8]) -> String {
+    String::from_utf8_lossy(&show(b)).into_owned()
+}
+
+/// `-c`: fzf over the matches (newest first, numbered as `-a` numbers them, with their time); one match needs no
+/// choosing. fzf draws on the terminal itself (/dev/tty), so it works inside the glue's `$(…)`; only the number is
+/// read back, so a name that had to be shown quoted still leads to the right directory. (Not a hidden field via
+/// --with-nth: fzf 0.60 prints the shortened line with --filter.)
+fn choose_one(found: &[(SystemTime, Vec<u8>)], name: &[u8]) -> Vec<u8> {
+    use std::process::{Command, Stdio};
+    if found.len() == 1 {
+        return found[0].1.clone();
+    }
+    let mut child = Command::new("fzf")
+        .args(["--height=40%", "--reverse", "--no-sort", "--prompt"])
+        .arg(format!("cdj {}> ", show_s(name)))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|_| fail(2, "cdj: -c needs fzf (cdj -a lists the matches, cdj -N takes the N-th)"));
+    {
+        let mut i = std::io::BufWriter::new(child.stdin.take().unwrap());
+        for (n, (t, p)) in found.iter().enumerate() {
+            let s = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let _ = writeln!(i, "{:2}  {}  {}", n + 1, local_hm(s), show_s(p));
+        }
+    } // closed: fzf sees the end of the list
+    let out = child.wait_with_output().unwrap_or_else(|_| fail(1, ""));
+    let n = std::str::from_utf8(&out.stdout).ok().and_then(|l| l.split_whitespace().next()?.parse::<usize>().ok());
+    match n.and_then(|n| found.get(n.wrapping_sub(1))) {
+        Some((_, p)) => p.clone(),
+        None => fail(1, ""), // Esc / Ctrl-C in fzf: stay
+    }
+}
+
+/// libc's `struct tm` up to `tm_gmtoff` (glibc, musl, macOS all have it there; `tm_zone` follows, unread).
+#[repr(C)]
+struct Tm {
+    f: [i32; 9],
+    gmtoff: std::ffi::c_long,
+    zone: *const std::ffi::c_char,
+}
+
+extern "C" {
+    // libc, always linked. time_t is a C long on every target we build (glibc armv7 included; musl only 64-bit)
+    fn localtime_r(t: *const std::ffi::c_long, tm: *mut Tm) -> *mut Tm;
+}
+
+/// Seconds east of UTC at `s` in the local time zone (TZ, /etc/localtime), as `-a` shows it; 0 if unknown.
+fn utc_offset(s: u64) -> i64 {
+    let t = s as std::ffi::c_long;
+    let mut tm = Tm { f: [0; 9], gmtoff: 0, zone: std::ptr::null() };
+    // SAFETY: valid pointers to a time_t and a struct tm as libc lays them out (see Tm)
+    if unsafe { localtime_r(&t, &mut tm) }.is_null() {
+        return 0;
+    }
+    tm.gmtoff as i64
+}
+
+/// `YYYY-MM-DD HH:MM` of epoch seconds in local time, as -H, -a and -c show it (formatted here, not by each shell).
+pub fn local_hm(s: u64) -> String {
+    ymd_hm(s.saturating_add_signed(utc_offset(s)))
+}
+
+/// `YYYY-MM-DD HH:MM` from epoch seconds, already shifted to local time by the caller (std has no calendar).
+pub fn ymd_hm(s: u64) -> String {
+    let (d, m) = ((s / 86400) as i64, s % 86400);
+    // days -> civil date (Howard Hinnant's algorithm)
+    let z = d + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}", m / 3600, m % 3600 / 60)
 }
 
 /// Walk `root` for the query, cache its newest 100 matches, then record the walk (in that order: a lookup that sees
@@ -837,13 +1021,12 @@ pub fn refresh(args: Vec<OsString>) -> ! {
     std::process::exit(0);
 }
 
-/// `cdj -a`: every match, newest first, as `<epoch s>\t<path shown>` (the glue formats the time, as for -H).
-fn list_found(mut found: Vec<(SystemTime, Vec<u8>)>) -> ! {
-    found.sort_by(|x, y| y.0.cmp(&x.0).then_with(|| x.1.cmp(&y.1)));
-    found.dedup_by(|x, y| x.1 == y.1);
-    out_lines(found.into_iter().map(|(t, p)| {
-        let mut o = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()).to_string().into_bytes();
-        o.push(b'\t');
+/// `cdj -a`: every match, newest first, as ` n  YYYY-MM-DD HH:MM  path` (n for `cdj -N`). `found` is sorted.
+fn list_found(found: Vec<(SystemTime, Vec<u8>)>) -> ! {
+    out_lines(found.into_iter().enumerate().map(|(n, (t, p))| {
+        let mut o =
+            format!("{:2}  {}", n + 1, local_hm(t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()))).into_bytes();
+        o.extend_from_slice(b"  ");
         o.extend(show(&p));
         o
     }));
@@ -933,10 +1116,8 @@ pub fn hist(n: Option<OsString>) -> ! {
     out_lines(h[h.len() - n.min(h.len())..].iter().map(|l| {
         let (ts, p) = split_tab(l);
         let mark = if cur.as_deref() == Some(ts) { b'>' } else { b' ' };
-        let mut o = vec![mark, b'\t'];
-        // digits only: the field goes to the terminal, and a line of the file may not be ours (S5)
-        o.extend_from_slice((ts_num(ts) / 1_000_000).to_string().as_bytes());
-        o.push(b'\t');
+        // a number, formatted: the field goes to the terminal, and a line of the file may not be ours (S5)
+        let mut o = format!("{} {}  ", mark as char, local_hm((ts_num(ts) / 1_000_000) as u64)).into_bytes();
         o.extend(show(p));
         o
     }));
@@ -961,6 +1142,22 @@ pub fn complete(words: Vec<OsString>) -> ! {
         Some((c, b)) => (c.as_bytes().to_vec(), b),
         None => (Vec::new(), &[][..]),
     };
+    if let Some(pre) = cur.strip_prefix(b"^") {
+        // `^si<TAB>`: the names above here that start so, nearest first
+        let m = Matcher::prefix(pre.to_vec());
+        let mut seen = HashSet::new();
+        let up = pwd();
+        out_lines(
+            up.ancestors()
+                .skip(1)
+                .filter_map(|a| a.file_name())
+                .map(|n| n.as_bytes())
+                .filter(|n| m.is_match(n))
+                .filter(|n| seen.insert(n.to_vec()))
+                .map(|n| [b"^", n].concat()),
+        );
+        std::process::exit(0);
+    }
     if cur.first() == Some(&b'-') {
         out_lines(OPTIONS.iter().filter(|o| o.as_bytes().starts_with(&cur)).map(|o| o.as_bytes().to_vec()));
         std::process::exit(0);
@@ -1149,6 +1346,46 @@ mod tests {
         assert_eq!(c("/h", b"lib", None), Some(1)); // CDJ_TTL=0: never expires
         assert_eq!(c("/h", b"doc", None), None);
         std::fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn dates_and_choices() {
+        assert_eq!(ymd_hm(0), "1970-01-01 00:00");
+        assert_eq!(ymd_hm(1_766_102_400 + 3_660), "2025-12-19 01:01");
+        assert_eq!(ymd_hm(951_782_400), "2000-02-29 00:00"); // a leap day
+        let f = |p: &str| (SystemTime::UNIX_EPOCH, p.as_bytes().to_vec());
+        let found = vec![f("/a/x.2"), f("/b/x.1")];
+        assert_eq!(pick_newest(&found, b"/a/x.2"), b"/b/x.1"); // here is the newest: the next one
+        assert_eq!(pick_newest(&found, b"/a/x.2/sub"), b"/a/x.2"); // below it: up to it
+        assert_eq!(pick_newest(&found[..1], b"/a/x.2"), b"/a/x.2"); // the only match: stay
+        let h = Path::new("/h/code27/site/src/app");
+        assert_eq!(ancestor(h, b"site"), Some(PathBuf::from("/h/code27/site")));
+        assert_eq!(ancestor(h, b"code*"), Some(PathBuf::from("/h/code27")));
+        assert_eq!(
+            (ancestor(h, b""), ancestor(h, b"app"), ancestor(Path::new("/"), b"")),
+            (Some(PathBuf::from("/h/code27/site/src")), None, None)
+        );
+    }
+
+    #[test]
+    fn command_name() {
+        let g = "function cdj { _cdj go; }\nalias cdj='set -f; cdj'\ncomplete -F _cdj_complete cdj\n. \"$_CDJ_DIR/cdj.bash\"\n\"$_CDJ_DIR/cdj-scan\" # cdj: x\n";
+        assert_eq!(
+            rename_cmd(g, "j"),
+            "function j { _cdj go; }\nalias j='set -f; j'\ncomplete -F _cdj_complete j\n. \"$_CDJ_DIR/cdj.bash\"\n\"$_CDJ_DIR/cdj-scan\" # j: x\n"
+        );
+        assert!(
+            valid_cmd("j")
+                && valid_cmd("go_2")
+                && !valid_cmd("2j")
+                && !valid_cmd("a-b")
+                && !valid_cmd("")
+                && !valid_cmd("a;b")
+        );
+        for g in [GLUE_BASH, GLUE_ZSH, GLUE_FISH] {
+            assert!(!rename_cmd(g, "jj").contains("cdj ") || rename_cmd(g, "jj").contains("cdj-scan"));
+            // smoke
+        }
     }
 
     #[test]

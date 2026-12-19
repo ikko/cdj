@@ -2,6 +2,7 @@
 # Tests for install.sh in a sandbox $HOME. Run: bash tests/test_install.sh
 R=$(cd -- "$(dirname -- "$0")/.." && pwd)
 fail=0; W=$(cd -P "$(mktemp -d)" && pwd); trap 'rm -rf "$W"' EXIT   # physical: macOS /var -> /private/var
+unset XDG_CONFIG_HOME   # fish's conf.d below the sandbox $HOME, never the real one
 # the bash rc the installer writes: macOS terminals start login shells (~/.bash_profile)
 BRC=.bashrc; [ "$(uname -s)" = Darwin ] && BRC=.bash_profile
 # a minimal PATH without cargo, but with a bash >= 4.4 on macOS: Homebrew is /usr/local on Intel, /opt/homebrew on arm64
@@ -23,7 +24,7 @@ dev
 mkdir -p "$W/h"; printf 'export FOO=1\nalias ll="ls -l"\n' >"$W/h/$BRC"
 
 inst;               ok fresh-rc "$?" 0
-ok fresh-files "$(cd "$(P)" && find . -type f | LC_ALL=C sort | paste -sd' ')" "./REVISION ./SOURCE ./VERSION ./cdj-scan ./cdj.bash ./cdj.zsh ./install.sh ./man/man1/cdj.1"
+ok fresh-files "$(cd "$(P)" && find . -type f | LC_ALL=C sort | paste -sd' ')" "./REVISION ./SOURCE ./VERSION ./cdj-scan ./cdj.bash ./cdj.fish ./cdj.zsh ./install.sh ./man/man1/cdj.1"
 # man cdj resolves in a shell that sourced cdj, and man's default pages still resolve (trailing ':' in MANPATH)
 if env -u MANPATH man -w man 2>/dev/null | grep -q "/man1/man[.]"; then   # a working man-db (minimized Ubuntu ships a stub `man`)
   ok man-found "$(HOME=$W/h env -u MANPATH bash -c '. "$1"; man -w cdj; man -w man >/dev/null 2>&1 && echo defaults-kept' _ "$(P)/cdj.bash" 2>&1)" \
@@ -40,7 +41,7 @@ grep -q 'name clash' "$W/out";   ok no-clash-self "$?" 1   # our block is in the
 
 # sourcing the installed file defines cdj and finds a dir
 mkdir -p "$W/h/p/x.1"
-ok sourced "$(HOME=$W/h CDJ_CACHE=$W/c CDJ_HISTORY=$W/hh bash -c '. "$1"; cdj x >/dev/null && pwd' _ "$(P)/cdj.bash")" "$W/h/p/x.1"
+ok sourced "$(HOME=$W/h CDJ_CACHE=$W/c CDJ_HISTORY=$W/hh bash -c '. "$1"; cdj -q x && pwd' _ "$(P)/cdj.bash")" "$W/h/p/x.1"
 
 # upgrade: refused without TTY and -y, applied with -y
 fake; echo 0.9.9 >"$S/VERSION"

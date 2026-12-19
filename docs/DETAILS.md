@@ -6,32 +6,36 @@ Reference for packagers, contributors and the curious. Users: `cdj -h` and `man 
 
 `cdj` is a shell function (a child process cannot change its caller's directory). All logic is in `cdj-scan`
 (Rust, std only): lookup, the parallel walk, cache, history, listing, completion, ignores, help. The glue per shell
-(`shell/cdj.bash`, `shell/cdj.zsh`, ~60 lines each) runs `cdj-scan go …`, reads `<cursor>\t<dir>` and `cd`s; it
-keeps this shell's history cursor and logs plain `cd` from a prompt hook. A new shell needs only new glue. The
-glues are held to the same behaviour: `tests/test_cdj.sh` runs every case in bash and in zsh.
+(`shell/cdj.bash`, `shell/cdj.zsh`, `shell/cdj.fish`, 80–115 lines each) runs `cdj-scan go …`, reads `<cursor>\t<dir>`
+and `cd`s; it keeps this shell's history cursor and logs plain `cd` from a prompt hook. A new shell needs only new
+glue: times (`-H`, `-a`, `-c`) are formatted by the engine in local time (libc's `localtime_r`, the one `unsafe`
+call), so no glue needs a date tool. The glues are held to the same behaviour: `tests/test_cdj.sh` runs every case
+in bash and in zsh, `tests/test_fish.sh` the fish glue's (`tests/e2e/fish.sh`: fish 3.6, 3.7, 4.0 in Docker).
+`cdj-scan init SHELL --cmd NAME` renames the command in the glue it prints: every `cdj` that stands alone as a word
+(function, alias, completion, messages), not `_cdj_*`, `cdj-scan` or `cdj.bash` (`core::rename_cmd`).
 
 ## install.sh
 
 | `install.sh` | |
 |---|---|
-| (no option) | installs into the existing install (the dir its rc block sources, any prefix), else `${CDJ_PREFIX:-~/.local/share/cdj}`; adds one marked block to `~/.bashrc` (macOS: `~/.bash_profile`) and, if zsh is installed, to `${ZDOTDIR:-~}/.zshrc`. A new macOS `~/.bash_profile` first sources `~/.bash_login` or `~/.profile` if one exists (login bash reads only the first of the three; rustup writes `~/.profile`) |
+| (no option) | installs into the existing install (the dir its rc block sources, any prefix), else `${CDJ_PREFIX:-~/.local/share/cdj}`; adds one marked block to `~/.bashrc` (macOS: `~/.bash_profile`) and, if zsh is installed, to `${ZDOTDIR:-~}/.zshrc`; if fish is installed, writes `${XDG_CONFIG_HOME:-~/.config}/fish/conf.d/cdj.fish` (fish reads every file there at start; `--uninstall` removes it when only the block was in it). A new macOS `~/.bash_profile` first sources `~/.bash_login` or `~/.profile` if one exists (login bash reads only the first of the three; rustup writes `~/.profile`) |
 | rerun, same version | no change (the rc file is byte-identical, tested) |
 | rerun, other version | asks `upgrade X -> Y? [Y/n]`; without a TTY it refuses (exit 3) |
 | `-y` | answer yes (scripts, CI) |
 | `--update` | fetch the latest cdj from the install's `SOURCE` and install it in place, without asking (`cdj -u` runs this) |
 | no checkout around it | `curl … \| bash`, or the installed copy: the same fetch as `--update` (first install: the latest release archive, else a clone of `https://github.com/ikko/cdj.git`); a release download needs curl or wget, a clone git; a failed fetch changes nothing (exit 5) |
 | `--prefix DIR` | other install dir; a non-empty non-cdj `DIR` is refused; a newline or a `..` component in it is refused; a `DIR` below a directory that others can write or that belongs to another user (`/tmp/x`) is refused |
-| `--rc FILE` | only this rc file; a name containing `zsh` gets the zsh glue |
+| `--rc FILE` | only this rc file; a name containing `zsh` gets the zsh glue, one containing `fish` the fish glue |
 | `--uninstall` | remove the dir and the rc blocks; the state files that exist are kept and named: cache, history, walk records, `~/.cdjignore` (the `CDJ_CACHE`, `CDJ_HISTORY`, `CDJ_WALKS`, `CDJ_IGNORE` paths if set) |
 | `--uninstall --purge` | remove those state files too (regular files and symlinks only, each named); works after a plain uninstall as well. `--purge` alone is a usage error (exit 2). The `.deb` has no `postrm` for this: a package must not touch home directories |
 | no engine | no release binary for this platform and no cargo: refused (exit 4), nothing changed; it prints the steps (rustup, then rerun) |
 | fzf missing | after an install (not after `cdj -u`) one note: what fzf adds and this system's install line (apt, dnf, pacman, zypper, apk, brew) |
-| installed files | `cdj.bash`, `cdj.zsh`, `cdj-scan`, `man/`, `VERSION`, `install.sh` (for `cdj -u`), `SOURCE`: `git <origin URL>` when installed from a git checkout (updates follow its default branch), else `release <archive URL>` (the latest release); `REVISION`: the commit installed (`-dirty` with local changes) or `v<VERSION>`. A git update asks the remote for its `HEAD` first (`git ls-remote`): equal to `REVISION` → "up to date", no clone, no build; else it shows `old -> new` |
+| installed files | `cdj.bash`, `cdj.zsh`, `cdj.fish`, `cdj-scan`, `man/`, `VERSION`, `install.sh` (for `cdj -u`), `SOURCE`: `git <origin URL>` when installed from a git checkout (updates follow its default branch), else `release <archive URL>` (the latest release); `REVISION`: the commit installed (`-dirty` with local changes) or `v<VERSION>`. A git update asks the remote for its `HEAD` first (`git ls-remote`): equal to `REVISION` → "up to date", no clone, no build; else it shows `old -> new` |
 | concurrent runs | one installer per prefix (`<prefix>.lock`, removed at exit); a second one is refused (exit 6) |
 | fetched copy | runs as `install.sh -y --prefix <the install>`; it refreshes only the rc files that already hold the block (an update adds no new one) |
 | `CDJ_DOWNGRADE=1` | let an update install an older version than the installed one (else exit 7, nothing changed; versions compare as dotted numbers, an equal one is installed) |
 | `CDJ_GIT=URL`, `CDJ_URL=URL` | fetch from this git repository / release archive instead (forks, mirrors, tests); it becomes the install's `SOURCE` |
-| every run | name check per shell: lists what a new bash/zsh (your rc without cdj's block) already calls `cdj`: an executable on its `PATH`, an alias, a function and its file (tested) |
+| every run | name check per shell (not fish: its conf.d file is cdj's own): lists what a new bash/zsh (your rc without cdj's block) already calls `cdj`: an executable on its `PATH`, an alias, a function and its file (tested) |
 
 Exit codes of `install.sh` (and of a failed `cdj -u`): `0` ok · `2` usage, refused prefix · `3` upgrade needs `-y` ·
 `4` no engine · `5` fetch failed · `6` another install running · `7` the source is older than the install; `cdj -u` without `install.sh` in the install: `1`.
@@ -128,6 +132,14 @@ Requirements: bash ≥ 4.4 or zsh, and `cdj-scan`. Optional: git (`-g`; install 
   are filtered before the newest 100 are cached, and the walk record keys the whole word. Accented Latin letters (U+00C0–U+017F) match in either Unicode form: `cdj árvíz`
   (a terminal sends the precomposed NFC form) finds `árvíz.1` stored decomposed (NFD: `a` + U+0301, typical of
   HFS+ copies and some archives), and the other way round; table generated by `packaging/gen-nfd.py`.
+- **Which match.** The newest, unless it is `$PWD`: then the next newest (the directory you work in usually has the
+  newest mtime itself, so `cdj app` from inside `app.2` would otherwise do nothing); the only match stays (z.lua and
+  jump do the same). `-N` takes the N-th newest as `-a` numbers them, `$PWD` included; `-c` hands the numbered list to
+  fzf, which draws on `/dev/tty` (so it works inside the glue's `$(…)`) and only the number is read back. An argument
+  starting with `/`, `./`, `../`, or `.`/`..` is a path, changed to as given (a name never starts so: the shell has
+  made `~/x` absolute). `^name`: the nearest ancestor of `$PWD` whose name matches (as a name does: stem, pattern,
+  smart case); `^`: the parent. These compare the logical `$PWD` with the walked paths: below a symlinked
+  directory the current match is not recognised as `$PWD` (it is taken, as before).
 - **Cache.** Lookups consult `~/.local/cdj.dirs` first (milliseconds), but only for a name walked at or above the
   search root (`~/.local/cdj.walks` records when). Otherwise the root is walked and its **newest 100** matches are
   cached. Past `CDJ_TTL` (default `1h`; `30m`, `2h`, `7d`, a bare number is hours) the cache still answers at once (stale-while-revalidate) and
@@ -198,10 +210,12 @@ Cached lookups take milliseconds. The musl build gains from a second thread on x
 ```bash
 bash tests/test_cdj.sh            # every case in bash AND zsh (if installed), plus engine-level completion and walk
 bash tests/test_install.sh        # install/upgrade/uninstall in a sandbox $HOME, both shells' rc files
+bash tests/test_fish.sh           # the fish glue (skipped without fish): options, completion, init --cmd, conf.d, abbr
 python3 tests/test_interactive.py # pseudo-terminal, bash and zsh: Ctrl-C, TAB through the shell's completion
 (cd scanner && cargo test)        # glob (letter-wise), patterns, smart case, stem, owner, xdev, verdicts, cache cap, history trim, quoting, paths
 bash tests/e2e/run.sh             # all of the above (zsh required) + ownership on clean distros in Docker
 bash tests/e2e/bash.sh            # bash 3.2: glue refused, installer + zsh work; suite on bash 4.4 and 5.0
+bash tests/e2e/fish.sh            # tests/test_fish.sh on fish 3.6 (Debian 12), 3.7 (Ubuntu 24.04), 4.0 (Debian 13)
 bash tests/e2e/apt.sh             # .deb + signed apt repo: install, init line, apt upgrade, wrong key refused
 bash tests/e2e/arch.sh            # armv7 and riscv64 binaries under qemu emulation (skipped where none is registered)
 ```

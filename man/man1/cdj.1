@@ -1,10 +1,10 @@
-.TH CDJ 1 2026-12-18 cdj "User Commands"
+.TH CDJ 1 2026-12-19 cdj "User Commands"
 .SH NAME
 cdj \- cd, jump to the most recently modified directory with a given name
 .SH SYNOPSIS
 .B cdj
 .RB [ \-p | \-q | \-s ]
-.RB [ \-w | \-a ]
+.RB [ \-w | \-a | \-c | \-\fIN\fP ]
 .RB [ \-v ]
 .RI [ from ]
 .IR name | pattern
@@ -19,6 +19,11 @@ cdj \- cd, jump to the most recently modified directory with a given name
 .B cdj
 .RB [ \-q | \-s ]
 .RB [ \- | + ]
+.br
+.B cdj
+.RB [ \-q | \-s | \-w ]
+.IR path \ |
+.BI ^ \fR[\fPname\fR]\fP
 .br
 .B cdj \-u
 .RI [ args ]
@@ -51,20 +56,37 @@ with
 and
 .BR ? ,
 and prints it on stderr.
+Where you are is skipped: the directory you work in usually has the newest mtime itself, so the next newest is taken
+(the only match stays).
 It needs no training: it finds what exists, not where you went.
 Lookups are answered from a cache; a miss walks the tree in parallel and caches its newest 100 matches.
 .PP
 .B cdj
-is a shell function for bash (>= 4.4) and zsh, sourced from
-.I ~/.bashrc
-or
+is a shell function for bash (>= 4.4), zsh and fish (>= 3.6), sourced from
+.IR ~/.bashrc ,
 .I ~/.zshrc
+or fish's
+.I conf.d/cdj.fish
 as
 .B install.sh
 does, or set up with one line there (packages):
-.B eval """$(cdj\-scan init bash)"""
+.BR "eval ""$(cdj\-scan init bash)""" ,
+.B eval """$(cdj\-scan init zsh)"""
 or
-.BR "eval ""$(cdj\-scan init zsh)""" .
+.BR "cdj\-scan init fish | source" .
+.B \-\-cmd
+.I NAME
+after the shell names the command otherwise
+.RB ( "cdj\-scan init bash \-\-cmd j" :
+.BR "j app" ),
+for a
+.B cdj
+that is taken by something else.
+fish before 4.0 expands
+.B *
+itself: quote a pattern there,
+.BR "cdj '*dmz*'" ;
+fish 4.0 and later quote it as it is typed.
 The work is done by
 .BR cdj\-scan .
 .SH EXAMPLES
@@ -112,6 +134,23 @@ complete names matching a pattern
 .TP
 .B vim """$(cdj \-w app)/README"""
 use the path without changing to it
+.TP
+.B cdj \-2 app
+the second newest app, as
+.B cdj \-a app
+numbers them
+.TP
+.B cdj \-c app
+choose among the app directories with
+.BR fzf (1)
+.TP
+.B cdj ^app
+from app/src/lib up to app;
+.B cdj ^
+is the parent
+.TP
+.B cdj ../other
+a path: changed to as given
 .SH OPTIONS
 .TP
 .B \-r
@@ -150,11 +189,53 @@ Wins over
 print the directory on stdout instead of changing to it; not logged in the history
 .TP
 .BR \-a ,\  \-\-all
-list every match, newest first, with its mtime, and stay; the first line is where
-.B cdj
-would go. From the cache when it answers, else from the walk; with
+list every match, numbered, newest first, with its mtime (local time), and stay.
+From the cache when it answers, else from the walk; with
 .B \-r
 always a fresh walk
+.TP
+.BI \- N
+the
+.IR N -th
+newest match, as
+.B \-a
+numbers them:
+.B \-1
+is the newest (here included),
+.B \-2
+the next. Exit 1 if there are fewer
+.TP
+.BR \-c ,\  \-\-choose
+choose among the matches with
+.BR fzf (1):
+numbered, newest first, with their mtime; one match is taken without asking.
+Esc stays.
+.B FZF_DEFAULT_OPTS
+applies, as to the picker of a bare
+.B cdj
+.TP
+.I path
+an argument that starts with
+.BR / ,
+.B ./
+or
+.BR ../ ,
+or is
+.B .
+or
+.BR .. ,
+is a path: changed to as given and logged (no lookup).
+.B ~/x
+arrives as one, the shell expands it
+.TP
+.BI ^ \fR[\fPname\fR]\fP
+up: the nearest directory above the current one whose name matches
+.I name
+(a name or a pattern, smart case);
+.B ^
+alone is the parent.
+.B ^<TAB>
+completes the names above
 .TP
 .BI \-u " \fR[\fPargs\fR]\fP"
 update cdj from where

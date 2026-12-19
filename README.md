@@ -10,6 +10,7 @@
 ~$ cdj project.1          # -> ~/code/project.1   (exact name)
 ~$ cdj . build            # search only below the current directory
 ~$ cdj -g src             # search from the git root
+~$ cdj ^code              # up to the nearest directory above here named code*
 ~$ cdj -                  # back in history;  cdj +  forward
 ~$ cdj pro<TAB>           # complete names from a live scan
 ```
@@ -29,7 +30,8 @@ curl -fsSL https://raw.githubusercontent.com/ikko/cdj/main/install.sh | bash
 ```
 
 Then open a new shell.
-- Works in **bash** (≥ 4.4) and **zsh**: the [installer](install.sh) sets up each one you have.
+- Works in **bash** (≥ 4.4), **zsh** and **fish** (≥ 3.6): the [installer](install.sh) sets up each one you have
+  (fish: a file in `~/.config/fish/conf.d/`).
 - It tells you if something else in your shell is already called `cdj`.
 - It installs the latest [release](https://github.com/ikko/cdj/releases):
   - [prebuilt](#platforms) for Linux and macOS, no Rust needed;
@@ -71,13 +73,15 @@ eval "$(cdj-scan init bash)"   # this shell too; new ones read ~/.bashrc
 **From source without the installer:**
 - `cargo build --release` in `scanner/` (Rust ≥ 1.80, no dependencies);
 - put `cdj-scan` on your `PATH`;
-- add `eval "$(cdj-scan init bash)"` to `~/.bashrc` (zsh: `eval "$(cdj-scan init zsh)"` to `~/.zshrc`).
+- add `eval "$(cdj-scan init bash)"` to `~/.bashrc` (zsh: `eval "$(cdj-scan init zsh)"` to `~/.zshrc`; fish:
+  `cdj-scan init fish | source` to `~/.config/fish/config.fish`);
+- another name for the command: `init bash --cmd j` (then `j app`), for when `cdj` is taken (npm has a `cdj` too).
 
 ## Usage
 
 | Command | Effect |
 |---|---|
-| `cdj <name>` | cd to the newest dir named `<name>` or `<name>.*` below `$CDJ_ROOT` (default `$HOME`), and print it |
+| `cdj <name>` | cd to the newest dir named `<name>` or `<name>.*` below `$CDJ_ROOT` (default `$HOME`), and print it; if that is where you are, the next newest |
 | `cdj *dmz*` | the same for a pattern (`*`, `?`), matched by cdj, not the shell; `cdj *dmz<TAB>` completes it |
 | `cdj app/src` | the newest `src` below a directory named `app` (any depth; each part a name or a pattern) |
 | `cdj [from] <name>` | search below `from` instead (`.`, `..`, `~/code`, any path) |
@@ -86,7 +90,11 @@ eval "$(cdj-scan init bash)"   # this shell too; new ones read ~/.bashrc
 | `cdj -v ...` | say how the answer was found: from the cache, or by a walk (threads, dirs, time) |
 | `cdj -q ...` · `cdj -s ...` | quiet: do not print the directory · silent: nothing on stderr, only the exit code |
 | `cdj -w ...` | print the directory on stdout instead of going there: `vim "$(cdj -w app)/README"` |
-| `cdj -a ...` | list every match, newest first, with its time; stays where you are (`-r -a`: walk afresh) |
+| `cdj -a ...` | list every match, numbered, newest first, with its time; stays where you are (`-r -a`: walk afresh) |
+| `cdj -2 ...` | the second newest match (`-N`: the N-th, as `-a` numbers them) |
+| `cdj -c ...` | choose among the matches with `fzf`; one match: taken without asking |
+| `cdj ^[name]` | up to the nearest directory above here whose name matches; `cdj ^`: the parent; `^<TAB>` completes |
+| `cdj ../x` · `cdj /x` | a path (`/`, `./`, `../`, `.`, `..`) is a path: plain cd, logged in the history |
 | `cdj -p ...` | print the directory even with `CDJ_PRINT=0` |
 | `cdj -u [...]` | update cdj, then run the rest (see [Update](#update-and-uninstall)) |
 | `cdj` | pick from history and cache with `fzf` |
@@ -95,7 +103,8 @@ eval "$(cdj-scan init bash)"   # this shell too; new ones read ~/.bashrc
 | `cdj -h` · `man cdj` | full reference |
 | `cdj -- <name>` | a name starting with `-` |
 
-**fzf is optional.** Only a bare `cdj` (the picker) needs it; without fzf it prints the usage line. cdj does not
+**fzf is optional.** Only a bare `cdj` (the picker) and `cdj -c` need it; without fzf they say so. Both take
+your `FZF_DEFAULT_OPTS`. cdj does not
 install it; when fzf is missing, the installer prints the command for your system (e.g. `sudo apt install fzf`, `brew install fzf`).
 It works at once, also in shells already open (test `fzf-late`).
 
@@ -117,7 +126,8 @@ count when its group is one of your supplementary groups. Ctrl-C leaves you wher
 | `CDJ_PRINT=0` | do not print the directory landed in (as `-q`) |
 
 Switches (`=1`) are off when unset, empty or `0`. A word without capitals matches any case (`dmz` finds `DMZ`).
-In scripts aliases are off, so quote a pattern there: `cdj -s '*dmz*'`.
+In scripts aliases are off, so quote a pattern there: `cdj -s '*dmz*'`. fish before 4.0 expands `*` itself: quote
+patterns there too (fish 4 quotes them as you type, test `abbr-quotes`).
 
 ## cdj in five lines of bash
 
@@ -139,7 +149,7 @@ cdj() {   # the core of cdj: the newest dir named $1 or $1.* below $HOME
 | `cdj *dmz*` is expanded by the shell first: a file `x-dmz` here takes its place | the pattern reaches cdj as typed; `?` is one letter, also an accented one |
 | anyone's directory can win (`/tmp/build`) | only yours or root's, and not below a stranger's directory (a shared project group makes a colleague's fine) |
 | GNU only; equal times: any order; `cdj café` misses a `café` whose `é` is stored as `e` + accent (macOS copies) | macOS too; equal times: by path; an accented letter matches in both stored forms |
-| that is all | history `-`/`+` across shells, fzf picker, TAB completion, `-g`, `-r`, `-u` |
+| that is all | history `-`/`+` across shells, fzf picker, TAB completion, `-g`, `-r`, `-u`, `^up`, bash/zsh/fish |
 
 ## Platforms
 

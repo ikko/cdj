@@ -52,9 +52,11 @@ Description: cd to the most recently modified directory with a given name
  No training: it finds what exists, not where you went. Lookups are cached;
  a miss walks the tree in parallel.
  .
- Setup: add one line to ~/.bashrc or ~/.zshrc and open a new shell:
+ Setup: add one line to ~/.bashrc, ~/.zshrc or fish's config.fish and open a
+ new shell:
    eval "\$(cdj-scan init bash)"
    eval "\$(cdj-scan init zsh)"
+   cdj-scan init fish | source
 CTL
   dpkg-deb --root-owner-group -Zxz --build "$w" "$OUT/cdj_${PV}_${a#*:}.deb" >/dev/null
   rm -rf "$w"; trap - EXIT

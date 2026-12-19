@@ -158,6 +158,10 @@ suite() { # $1 = shell
   I="$C/i n'it"; mkdir -p "$I/man/man1"; cp "$SCAN" "$I/cdj-scan"; : >"$I/man/man1/cdj.1"
   assert init "$(cd "$T" && env -u CDJ_SCAN -u MANPATH "${X[@]}" -c 'eval "$("$1" init "$2")"; cdj folder.1 >/dev/null; echo "$? $PWD|$_CDJ_SCAN|$MANPATH"' _ "$I/cdj-scan" "$B")" \
     "0 $T/a/folder.1|$I/cdj-scan|$I/man:"
+  # --cmd j: the command is j (completion, alias, its messages), cdj stays free; internals and files keep their names
+  assert init-cmd "$(cd "$T" && env -u CDJ_SCAN "${X[@]}" -c 'eval "$("$1" init "$2" --cmd j)"; shopt -s expand_aliases 2>/dev/null
+    eval "j '\''*lder.1'\''" >/dev/null; echo "$? $PWD $_CDJ_CMD $(type cdj >/dev/null 2>&1 && echo cdj-too)"' _ "$I/cdj-scan" "$B")" "0 $T/a/folder.1 j "
+  assert init-cmd-bad "$("$I/cdj-scan" init "$B" --cmd 'a;b' >/dev/null 2>&1; echo $?)" 2
   rm -r "$I"
   # ordering: sub-second mtimes count in any locale; equal mtimes -> smaller path
   mkdir -p "$T/s1/subsec.1" "$T/s2/subsec.2" "$T/t1/tie" "$T/t2/tie"
@@ -226,9 +230,31 @@ suite() { # $1 = shell
   mkdir -p "$T/al/all.1" "$T/al/all.2"; TZ=UTC touch -d '2026-01-01 10:00' "$T/al/all.1"; TZ=UTC touch -d '2026-01-02 11:00' "$T/al/all.2"
   n0=$(wc -l <"$CDJ_HISTORY")   # -a: every match newest first with its mtime; stays, not logged
   assert all "$(TZ=UTC run 'cd "$T"; cdj -a all; cdj --all -r all | wc -l; echo "$PWD"' | paste -sd'|')" \
-    "2026-01-02 11:00  $T/al/all.2|2026-01-01 10:00  $T/al/all.1|2|$T"
+    " 1  2026-01-02 11:00  $T/al/all.2| 2  2026-01-01 10:00  $T/al/all.1|2|$T"
   assert all-not-logged "$(wc -l <"$CDJ_HISTORY")" "$n0"
-  assert all-not-nav "$(at "$T" -a -)" "2 $T"; rm -r "$T/al"
+  assert all-not-nav "$(at "$T" -a -)" "2 $T"
+  # where you are is not where you want to go: the newest match that is not $PWD (below it: up to it); the only one
+  mkdir -p "$T/al/all.2/sub/deep" "$T/one/only.1"
+  assert skip-here      "$(at "$T/al/all.2" all)" "0 $T/al/all.1"
+  assert below-goes-up  "$(at "$T/al/all.2/sub" all)" "0 $T/al/all.2"
+  assert only-stays     "$(at "$T/one/only.1" only)" "0 $T/one/only.1"
+  # -N: the N-th newest, as -a numbers them; the current dir counts there
+  assert nth            "$(at "$T/al/all.2" -2 all) $(at "$T" -1 all)" "0 $T/al/all.1 0 $T/al/all.2"
+  assert nth-missing    "$(at "$T" -3 all) $(at "$T" -0 all)" "1 $T 2 $T"
+  # -c: fzf over the matches (stub: the second line; Esc: nothing), one match needs no fzf
+  mkdir -p "$C/pick2" "$C/esc"; printf '#!/bin/sh\nsed -n 2p\n' >"$C/pick2/fzf"; printf '#!/bin/sh\ncat >/dev/null; exit 130\n' >"$C/esc/fzf"
+  chmod +x "$C/pick2/fzf" "$C/esc/fzf"
+  assert choose         "$(PATH=$C/pick2:$PATH at "$T" -c all)" "0 $T/al/all.1"
+  assert choose-esc     "$(PATH=$C/esc:$PATH at "$T" -c all)" "1 $T"
+  assert choose-one     "$(PATH=/usr/bin:/bin at "$T" -c only)" "0 $T/one/only.1"
+  # a path is a path (plain cd, logged); ^name: the nearest directory above here that matches; ^: the parent
+  assert path-dotdot    "$(at "$T/al/all.2/sub" ..)" "0 $T/al/all.2"
+  assert path-rel       "$(at "$T/al" ./all.1) $(at "$T" "$T/one")" "0 $T/al/all.1 0 $T/one"
+  assert path-missing   "$(at "$T" ./nope) $(at "$T" -r ..)" "1 $T 2 $T"
+  assert path-logged    "$(run 'cd "$T"; cdj ./al; tail -n1 "$CDJ_HISTORY" | cut -f2')" "$T/al"
+  assert up-name        "$(at "$T/al/all.2/sub/deep" '^all*') $(at "$T/al/all.2/sub/deep" ^sub)" "0 $T/al/all.2 0 $T/al/all.2/sub"
+  assert up-parent      "$(at "$T/al/all.2/sub" ^) $(at "$T/al/all.2/sub" ^zzz)" "0 $T/al/all.2 1 $T/al/all.2/sub"
+  rm -r "$T/al" "$T/one"
   assert where-fails "$(run 'cd "$T"; cdj -w nope 2>/dev/null; echo "$?"')" 1
   r=$(CDJ_PRINT=1 run 'cd "$T"; cdj -q folder.2; cdj - 2>&1; echo "$? $PWD"')
   assert print-nav   "${r#*$'\n'}" "0 ${r%%$'\n'*}"
@@ -312,9 +338,10 @@ if command -v groff >/dev/null; then assert man-lint "$(groff -man -ww -z "$SRC/
 "$SCAN" go folder.1 >/dev/null 2>&1   # fill the cache
 assert complete-prefix "$(complete_core fold)" "folder.1 folder.2 folder.8 folderly"
 assert complete-exact  "$(complete_core folder.2)" 'folder.2'
-assert complete-flag   "$(complete_core -)" "-- --all --help --quiet --silent --where -H -a -g -h -i -l -p -q -r -s -u -v -w"
+assert complete-flag   "$(complete_core -)" "-- --all --choose --help --quiet --silent --where -H -a -c -g -h -i -l -p -q -r -s -u -v -w"
 assert complete-pattern "$(complete_core '*lder.')" "folder.1 folder.2 folder.8"
 assert complete-part "$(complete_core 'repo/*.8')" "repo/folder.8"
+mkdir -p "$T/al/all.2/sub"; assert complete-up "$(CROOT=$T/al/all.2/sub complete_core '^a')" "^al ^all.2"; rm -r "$T/al"
 assert complete-smart-case "$(mkdir -p "$T/F/FOLDX"; complete_core foldx; rm -r "$T/F")" "FOLDX"
 assert complete-after-flag "$(complete_core -r folder.2)" "folder.2"
 assert complete-empty-cached "$(complete_core "")" "folder.1"

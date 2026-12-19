@@ -8,7 +8,7 @@ set -euo pipefail
 R=$(cd -- "$(dirname -- "$0")/.." && pwd)
 V=$(cat "$R/VERSION")
 targets=(x86_64-apple-darwin aarch64-apple-darwin)
-src=$( (cd "$R" && cat scanner/Cargo.toml scanner/Cargo.lock scanner/src/*.rs shell/cdj.bash shell/cdj.zsh) |
+src=$( (cd "$R" && cat scanner/Cargo.toml scanner/Cargo.lock scanner/src/*.rs shell/cdj.bash shell/cdj.zsh shell/cdj.fish) |
   shasum -a 256 | cut -d' ' -f1)
 mkdir -p "$R/dist"
 # one SOURCES for the whole dist/: binaries from other sources must not end up next to these

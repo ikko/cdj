@@ -47,15 +47,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false   # no token in .git/config: the checkout is mounted into containers
-      - name: zsh, groff, hu_HU locale (the locale-independence test)
+      - name: zsh, fish, groff, hu_HU locale (the locale-independence test)
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq zsh groff-base locales >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq zsh fish groff-base locales >/dev/null
           sudo locale-gen hu_HU.UTF-8 >/dev/null
       - name: engine
         working-directory: scanner
         run: cargo build --release --locked && cargo test --release --locked
       - run: CDJ_REQUIRE_ZSH=1 bash tests/test_cdj.sh
       - run: bash tests/test_install.sh
+      - run: bash tests/test_fish.sh
       - run: python3 tests/test_interactive.py
 
   macos:   # macOS minutes count 10x in private repositories: there only on a manual run
@@ -90,6 +91,7 @@ jobs:
       - run: bash packaging/build-release.sh
       - run: bash tests/e2e/run.sh
       - run: bash tests/e2e/bash.sh
+      - run: bash tests/e2e/fish.sh
       - run: bash tests/e2e/apt.sh
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:

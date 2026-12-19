@@ -18,6 +18,7 @@ for _CDJ_MAN in "$_CDJ_DIR/man" "$_CDJ_DIR/../man"; do
   [ -r "$_CDJ_MAN/man1/cdj.1" ] || continue
   case ":${MANPATH-}:" in *":$_CDJ_MAN:"*) ;; *) export MANPATH="$_CDJ_MAN:${MANPATH-}";; esac; break
 done; unset _CDJ_MAN
+_CDJ_CMD=cdj   # this command's name (cdj-scan init bash --cmd NAME renames it; -u reloads it so)
 : "${_CDJ_LAST=$PWD}"   # last dir recorded by this shell (the prompt hook compares against it)
 
 _cdj() { CDJ_PWD=$PWD CDJ_TS=${_CDJ_TS-} command "$_CDJ_SCAN" "$@"; }
@@ -32,7 +33,7 @@ _cdj_prompt() { # PROMPT_COMMAND hook: log directory changes made by plain `cd` 
 
 function cdj {   # `function` form: the `alias cdj` below would otherwise expand here and break sourcing
   _cdj_noglob_end   # the arguments arrived unexpanded (`*dmz*` is cdj's pattern); globbing is back for the body
-  local o m s p w=
+  local o p w=
   case $1 in
     -h|--help) _cdj help; return;;
     -l) _cdj list "${@:2}"; return;;
@@ -40,17 +41,17 @@ function cdj {   # `function` form: the `alias cdj` below would otherwise expand
     -u) # update from where install.sh installed it, load the new glue here, then go on with the rest
         [ -r "$_CDJ_DIR/install.sh" ] || { echo "cdj: -u: not installed by install.sh (a package: update with its manager)" >&2; return 1; }
         _CDJ_RELOAD=1 command bash "$_CDJ_DIR/install.sh" --update --prefix "$_CDJ_DIR" || return
-        . "$_CDJ_DIR/cdj.bash" || return; shift; [ $# -eq 0 ] || cdj "$@"; return;;
-    -H) o=$(_cdj hist "${@:2}") || return
-        while IFS=$'\t' read -r m s p; do printf '%s %(%F %R)T  %s\n' "$m" "$s" "$p"; done <<<"$o"; return;;
+        if [ "_$_CDJ_CMD" = _cdj ]; then . "$_CDJ_DIR/cdj.bash"; else eval "$(command "$_CDJ_SCAN" init bash --cmd "$_CDJ_CMD")"; fi || return
+        shift; [ $# -eq 0 ] || cdj "$@"; return;;
+    -H) _cdj hist "${@:2}"; return;;
   esac
   if [ $# -eq 0 ] && command -v fzf >/dev/null; then   # pick: history newest first, then the cache
     p=$(_cdj pick | fzf --height=40% --reverse --prompt='cdj> ') && [ -n "$p" ] || return 1
     cd -- "$p" && _cdj hist-add "$PWD" && _CDJ_LAST=$PWD && _CDJ_TS=; return
   fi
   for p; do case $p in -w|--where) w=1;; -a|--all) w=a; break;; --) break;; -?*) ;; *) break;; esac; done
+  [ "$w" != a ] || { _cdj go "$@"; return; }   # -a: the list, as cdj-scan formats it
   o=$(_cdj go "$@") || return   # "<cursor>\t<dir>"; Ctrl-C here leaves $PWD untouched
-  [ "$w" != a ] || { while IFS=$'\t' read -r s p; do printf '%(%F %R)T  %s\n' "$s" "$p"; done <<<"$o"; return; }
   if [ -n "$w" ]; then   # -w: where, not there. Raw for $(…); quoted on a terminal if it holds control characters (S5)
     p=${o#*$'\t'}; if [ -t 1 ] && [[ $p == *[[:cntrl:]]* ]]; then printf '%q\n' "$p"; else printf '%s\n' "$p"; fi; return
   fi
@@ -65,7 +66,9 @@ _cdj_complete() {
   if [ $rc -eq 3 ]; then   # the word may be <from>: complete directories, one entry per path, spaces kept
     compopt -o filenames 2>/dev/null; mapfile -t COMPREPLY < <(compgen -d -- "$cur"); return
   fi
-  while IFS= read -r n; do [ -n "$n" ] && COMPREPLY+=("$(printf '%q' "$n")"); done <<<"$out"
+  while IFS= read -r n; do   # ^name: the caret needs no quoting (%q would write \^)
+    [ -z "$n" ] || if [[ $n == ^* ]]; then COMPREPLY+=("^$(printf '%q' "${n#^}")"); else COMPREPLY+=("$(printf '%q' "$n")"); fi
+  done <<<"$out"
 }
 complete -F _cdj_complete cdj
 # `cdj *dmz*` reaches cdj as typed: globbing is off for the arguments, back on in the function (or at the next

@@ -33,5 +33,5 @@ cd "$R/dist"; rm -f cdj-scan-* SHA256SUMS
 for t in "${targets[@]}"; do cp "$R/scanner/target/dist/$t/release/cdj-scan" "cdj-scan-$V-$t"; done
 sha256sum cdj-scan-* >SHA256SUMS
 # which sources these binaries were built from: install.sh in a checkout skips a dist/ that no longer matches
-(cd "$R" && cat scanner/Cargo.toml scanner/Cargo.lock scanner/src/*.rs shell/cdj.bash shell/cdj.zsh) | sha256sum | cut -d' ' -f1 >SOURCES
+(cd "$R" && cat scanner/Cargo.toml scanner/Cargo.lock scanner/src/*.rs shell/cdj.bash shell/cdj.zsh shell/cdj.fish) | sha256sum | cut -d' ' -f1 >SOURCES
 ls -l; cat SHA256SUMS

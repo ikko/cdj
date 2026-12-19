@@ -47,7 +47,7 @@ fn main() {
         Some("pick") => core::pick(),
         Some("ignores") => core::print_ignores(),
         Some("help") => print!("{}", core::HELP),
-        Some("init") => core::init(args.get(1).cloned()),
+        Some("init") => core::init(rest()),
         Some("complete") => core::complete(rest()),
         Some("refresh") => core::refresh(rest()),
         _ => raw_walk(args),
