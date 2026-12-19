@@ -246,7 +246,7 @@ suite() { # $1 = shell
   chmod +x "$C/pick2/fzf" "$C/esc/fzf"
   assert choose         "$(PATH=$C/pick2:$PATH at "$T" -c all)" "0 $T/al/all.1"
   assert choose-esc     "$(PATH=$C/esc:$PATH at "$T" -c all)" "1 $T"
-  assert choose-one     "$(PATH=/usr/bin:/bin at "$T" -c only)" "0 $T/one/only.1"
+  assert choose-one     "$(PATH=$C/esc:$PATH at "$T" -c only)" "0 $T/one/only.1"   # fzf would say Esc
   # a path is a path (plain cd, logged); ^name: the nearest directory above here that matches; ^: the parent
   assert path-dotdot    "$(at "$T/al/all.2/sub" ..)" "0 $T/al/all.2"
   assert path-rel       "$(at "$T/al" ./all.1) $(at "$T" "$T/one")" "0 $T/al/all.1 0 $T/one"

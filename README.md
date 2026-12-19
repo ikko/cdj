@@ -189,6 +189,7 @@ Details: [docs/DETAILS.md#installsh](docs/DETAILS.md#installsh).
 ## More
 
 - [docs/DETAILS.md](docs/DETAILS.md) (semantics, platforms, speed, tests)
+- [CHANGELOG.md](CHANGELOG.md)
 - [CONTRIBUTING.md](CONTRIBUTING.md)
 - [SECURITY.md](SECURITY.md) (reporting a vulnerability)
 - [releases](https://github.com/ikko/cdj/releases) (binaries, `.deb`, `cdj.tar.gz`);

@@ -16,9 +16,10 @@ CI runner, not from a Mac on a USB stick: the release then holds only what was b
 ## Steps
 
 1. **Linux (here).** All green: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`,
-   `tests/test_cdj.sh`, `tests/test_install.sh`, `tests/test_interactive.py`; `bash packaging/build-release.sh`, then
-   `tests/e2e/run.sh`, `bash.sh`, `apt.sh`, `arch.sh` (qemu: `sudo apt install qemu-user-binfmt`). Set `VERSION`
-   (and `scanner/Cargo.toml` `version`), commit, push. CI must be green, its `macos` job included.
+   `tests/test_cdj.sh`, `tests/test_install.sh`, `tests/test_fish.sh`, `tests/test_interactive.py`;
+   `bash packaging/build-release.sh`, then `tests/e2e/run.sh`, `bash.sh`, `fish.sh`, `apt.sh`, `arch.sh` (qemu:
+   `sudo apt install qemu-user-binfmt`). Set `VERSION` (and `scanner/Cargo.toml` `version`), add its section to
+   `CHANGELOG.md`, commit, push. CI must be green, its `macos` job included.
 2. **Tag (here).** `git pull`, then `git tag vX.Y.Z && git push origin vX.Y.Z` (`release.yml` checks that the tag is
    `v$(cat VERSION)`). Watch the run: `gh run watch`.
 3. **After the release.** In a clean container: `curl -fsSL https://raw.githubusercontent.com/ikko/cdj/main/install.sh | bash`,
