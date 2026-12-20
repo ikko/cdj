@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- README: the apt setup lines are one block per shell (bash, zsh, fish). The 0.2.0 lines failed when pasted into
+  zsh: without `interactive_comments` (its default) a `#` starts a command, and an apostrophe in a comment left a
+  quote open. `tests/e2e/apt.sh` pastes each block into its shell.
+- LICENSE: the copyright line names Miklos Beky.
+
 ## 0.2.0 – 2026-12-19
 
 **Renamed: cdc is now cdj** (command, engine `cdj-scan`, `CDJ_*` variables, `~/.local/cdj.*`, `~/.cdjignore`,

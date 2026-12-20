@@ -40,18 +40,14 @@ Then open a new shell.
 
 With `apt` on **Debian, Ubuntu** (amd64, arm64):
 - the package holds the engine and the man page;
-- a package cannot edit your rc file, so the last lines are yours: they add the `init` line once and load it into
-  the open shell.
+- a package cannot edit your rc file: the [setup lines](#shell-setup-after-apt) below are yours.
 
-Either the `.deb`:
+Either the `.deb` (bash, zsh; a file in `/tmp`, mode 644: apt's `_apt` user cannot read a private home):
 
 ```bash
-f=$(mktemp --suffix=.deb) && chmod 644 "$f"   # in /tmp: apt's _apt user cannot read a private home
+f=$(mktemp --suffix=.deb) && chmod 644 "$f"
 curl -fsSLo "$f" "https://github.com/ikko/cdj/releases/latest/download/cdj_$(dpkg --print-architecture).deb"
 sudo apt install "$f"; rm -f "$f"
-grep -qsF 'cdj-scan init bash' ~/.bashrc || echo 'eval "$(cdj-scan init bash)"' >>~/.bashrc
-eval "$(cdj-scan init bash)"   # this shell too; new ones read ~/.bashrc
-# zsh: grep -qsF 'cdj-scan init zsh' ~/.zshrc || echo 'eval "$(cdj-scan init zsh)"' >>~/.zshrc; eval "$(cdj-scan init zsh)"
 ```
 
 or the signed apt repository, which `apt upgrade` then keeps current:
@@ -61,20 +57,36 @@ sudo install -d /etc/apt/keyrings
 sudo curl -fsSLo /etc/apt/keyrings/cdj.asc https://ikko.github.io/cdj/cdj.asc
 printf 'Types: deb\nURIs: https://ikko.github.io/cdj\nSuites: stable\nComponents: main\nSigned-By: /etc/apt/keyrings/cdj.asc\n' | sudo tee /etc/apt/sources.list.d/cdj.sources
 sudo apt update && sudo apt install cdj
-grep -qsF 'cdj-scan init bash' ~/.bashrc || echo 'eval "$(cdj-scan init bash)"' >>~/.bashrc
-eval "$(cdj-scan init bash)"   # this shell too; new ones read ~/.bashrc
-# zsh: grep -qsF 'cdj-scan init zsh' ~/.zshrc || echo 'eval "$(cdj-scan init zsh)"' >>~/.zshrc; eval "$(cdj-scan init zsh)"
 ```
 
-- The key's fingerprint: `C8A3 7DED E5B6 84FC 85EA 32D4 5946 7FD3 DB4B 699D`;
-  check it after the download with `gpg --show-keys /etc/apt/keyrings/cdj.asc`.
-- `tests/e2e/apt.sh` runs these lines against a local signed repository: install, `apt upgrade`, a wrong key refused.
+The key's fingerprint: `C8A3 7DED E5B6 84FC 85EA 32D4 5946 7FD3 DB4B 699D`; check it after the download with
+`gpg --show-keys /etc/apt/keyrings/cdj.asc`.
+
+<a id="shell-setup-after-apt"></a>Then the block of your shell: its first line adds the `init` line to the rc file
+once, the second loads it into the open shell (pasting it twice is harmless).
+
+```bash
+grep -qsF 'cdj-scan init bash' ~/.bashrc || echo 'eval "$(cdj-scan init bash)"' >>~/.bashrc
+eval "$(cdj-scan init bash)"
+```
+
+```zsh
+grep -qsF 'cdj-scan init zsh' ~/.zshrc || echo 'eval "$(cdj-scan init zsh)"' >>~/.zshrc
+eval "$(cdj-scan init zsh)"
+```
+
+```fish
+grep -qsF 'cdj-scan init fish' $__fish_config_dir/config.fish || echo 'cdj-scan init fish | source' >>$__fish_config_dir/config.fish
+cdj-scan init fish | source
+```
+
+`tests/e2e/apt.sh` pastes these blocks verbatim, twice, into open shells (zsh without `interactive_comments`, its
+default) against a local signed repository: one rc line, a working `cdj`; then `apt upgrade`, a wrong key refused.
 
 **From source without the installer:**
 - `cargo build --release` in `scanner/` (Rust ≥ 1.80, no dependencies);
 - put `cdj-scan` on your `PATH`;
-- add `eval "$(cdj-scan init bash)"` to `~/.bashrc` (zsh: `eval "$(cdj-scan init zsh)"` to `~/.zshrc`; fish:
-  `cdj-scan init fish | source` to `~/.config/fish/config.fish`);
+- the [setup lines](#shell-setup-after-apt) of your shell;
 - another name for the command: `init bash --cmd j` (then `j app`), for when `cdj` is taken (npm has a `cdj` too).
 
 ## Usage

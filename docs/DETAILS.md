@@ -104,11 +104,12 @@ repository holds the newest version only. First run: v0.1.0 (2026-11-27); the RE
 `curl | bash` install, `cdj -u` and `gh attestation verify` were then run against it in clean containers.
 
 `tests/e2e/apt.sh` runs exactly this against a `file:` repository signed with a throwaway ed25519 key: install;
-the README's rc lines, taken from the README and pasted twice into a shell already open, leave one rc line and a
-working `cdj` in that shell and in a new one (bash; zsh on Debian 13); a newer version taken by `apt upgrade`;
-refusal of a client pinned to another key; clients Debian 11, Debian 13 (apt 3, sqv), Ubuntu 24.04 (x86_64). On
-Ubuntu 25.10 a sudo user with a 0750 home runs the README's `.deb` block (download replaced by a copy): installed,
-no `_apt` sandbox notice, no `.deb` left in `/tmp`. The arm64 package was
+the README's setup block of each shell, taken from the README and pasted twice into a shell already open, leaves
+one rc line, no shell error and a working `cdj` in that shell and in a new one (bash; zsh and fish on Debian 13);
+a newer version taken by `apt upgrade`; refusal of a client pinned to another key; clients Debian 11, Debian 13
+(apt 3, sqv), Ubuntu 24.04 (x86_64). On Ubuntu 25.10 a sudo user with a 0750 home pastes the README's `.deb` block
+(download replaced by a copy) and zsh block into zsh, whose default (no `interactive_comments`) makes a `#` a
+command: installed, no shell error, no `_apt` sandbox notice, no `.deb` left in `/tmp`. The arm64 package was
 installed and used once on the DGX Spark (Ubuntu 24.04 container, 2026-11-09).
 
 Requirements: bash ≥ 4.4 or zsh, and `cdj-scan`. Optional: git (`-g`; install and `cdj -u` from git), fzf
