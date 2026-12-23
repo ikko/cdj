@@ -1,6 +1,6 @@
 # cdj – cd, jump to the most recently modified one
 
-**cd by name to the newest copy:** `project`, `project.1`, `project.2` → the one you work in now.
+**cd by name to the newest copy:** `project`, `project.1`, `project.2` → the one you work in from now on.
 
 - `cdj name` jumps to the **newest** directory called `name` or `name.*` anywhere below your home.
 - No training, no database to warm up: it works on the first call.
