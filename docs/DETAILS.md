@@ -139,8 +139,9 @@ Requirements: bash ≥ 4.4 or zsh, and `cdj-scan`. Optional: git (`-g`; install 
   fzf, which draws on `/dev/tty` (so it works inside the glue's `$(…)`) and only the number is read back. An argument
   starting with `/`, `./`, `../`, or `.`/`..` is a path, changed to as given (a name never starts so: the shell has
   made `~/x` absolute). `^name`: the nearest ancestor of `$PWD` whose name matches (as a name does: stem, pattern,
-  smart case); `^`: the parent. These compare the logical `$PWD` with the walked paths: below a symlinked
-  directory the current match is not recognised as `$PWD` (it is taken, as before).
+  smart case); `^`: the parent (both along the logical `$PWD`, as `cd ..` goes). Where you are is recognised by the
+  directory, not its spelling: after `cd ~/proj/app.2` with `~/proj -> ~/code` the walk and the history name it
+  `~/code/app.2` (same `st_dev`/`st_ino`); so for `cdj -`/`+` too.
 - **Cache.** Lookups consult `~/.local/cdj.dirs` first (milliseconds), but only for a name walked at or above the
   search root (`~/.local/cdj.walks` records when). Otherwise the root is walked and its **newest 100** matches are
   cached. Past `CDJ_TTL` (default `1h`; `30m`, `2h`, `7d`, a bare number is hours) the cache still answers at once (stale-while-revalidate) and

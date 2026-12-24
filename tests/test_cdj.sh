@@ -238,6 +238,11 @@ suite() { # $1 = shell
   assert skip-here      "$(at "$T/al/all.2" all)" "0 $T/al/all.1"
   assert below-goes-up  "$(at "$T/al/all.2/sub" all)" "0 $T/al/all.2"
   assert only-stays     "$(at "$T/one/only.1" only)" "0 $T/one/only.1"
+  # here through a symlink (lnk -> al): the walk and the history name it al/all.2, it is still here
+  ln -s al "$T/lnk"
+  assert skip-here-link "$(at "$T/lnk/all.2" all)" "0 $T/al/all.1"
+  assert nav-here-link  "$(run 'cdj -q folder.1; cdj -q all.2; cd "$T/lnk/all.2"; cdj -q -; echo "$PWD"')" "$T/a/folder.1"
+  rm "$T/lnk"
   # -N: the N-th newest, as -a numbers them; the current dir counts there
   assert nth            "$(at "$T/al/all.2" -2 all) $(at "$T" -1 all)" "0 $T/al/all.1 0 $T/al/all.2"
   assert nth-missing    "$(at "$T" -3 all) $(at "$T" -0 all)" "1 $T 2 $T"

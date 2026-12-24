@@ -655,12 +655,12 @@ fn nav(back: bool, print: bool) -> ! {
     if !back && cur.is_none() {
         fail(1, "cdj: no later existing entry in history");
     }
-    let here = pwd();
+    let here = Here::new(&pwd());
     let ok = |l: &&Vec<u8>| {
         let (ts, p) = split_tab(l);
         let t = ts_num(ts);
         let side = if back { t < cur.unwrap_or(u128::MAX) } else { t > cur.unwrap() };
-        side && os(p).is_dir() && os(p) != here
+        side && os(p).is_dir() && !here.is(p)
     };
     let hit = if back { h.iter().rev().find(ok) } else { h.iter().find(ok) };
     match hit {
@@ -868,15 +868,37 @@ pub fn go(args: Vec<OsString>) -> ! {
             }
         }
     } else {
-        pick_newest(&found, pwd().as_os_str().as_bytes())
+        pick_newest(&found, &Here::new(&pwd()))
     };
     arrive(&target, place, print)
 }
 
 /// The answer of a lookup: the newest match that is not where you are (you asked to go somewhere: the directory you
 /// work in usually has the newest mtime itself), else that one (the only match). `found` is newest first.
-pub fn pick_newest(found: &[(SystemTime, Vec<u8>)], here: &[u8]) -> Vec<u8> {
-    found.iter().map(|(_, p)| p).find(|p| p.as_slice() != here).unwrap_or(&found[0].1).clone()
+pub fn pick_newest(found: &[(SystemTime, Vec<u8>)], here: &Here) -> Vec<u8> {
+    found.iter().map(|(_, p)| p).find(|p| !here.is(p)).unwrap_or(&found[0].1).clone()
+}
+
+/// Where you are: the logical `$PWD` the shell keeps (`~/proj/app.2` after `cd ~/proj/app.2`, `~/proj -> ~/code`) and
+/// the directory's identity, since the walk and the history may name it by another path (`~/code/app.2`).
+pub struct Here {
+    path: Vec<u8>,
+    id: Option<(u64, u64)>,
+}
+
+impl Here {
+    pub fn new(p: &Path) -> Here {
+        Here { path: p.as_os_str().as_bytes().to_vec(), id: dir_id(p) }
+    }
+
+    /// `p` is this directory: the same path, else the same (st_dev, st_ino) through symlinks (one `stat`).
+    pub fn is(&self, p: &[u8]) -> bool {
+        p == self.path || self.id.is_some() && dir_id(&os(p)) == self.id
+    }
+}
+
+fn dir_id(p: &Path) -> Option<(u64, u64)> {
+    std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
 }
 
 /// The nearest directory above `here` whose name matches `name` (a name or a pattern, smart case); empty: the parent.
@@ -1355,9 +1377,21 @@ mod tests {
         assert_eq!(ymd_hm(951_782_400), "2000-02-29 00:00"); // a leap day
         let f = |p: &str| (SystemTime::UNIX_EPOCH, p.as_bytes().to_vec());
         let found = vec![f("/a/x.2"), f("/b/x.1")];
-        assert_eq!(pick_newest(&found, b"/a/x.2"), b"/b/x.1"); // here is the newest: the next one
-        assert_eq!(pick_newest(&found, b"/a/x.2/sub"), b"/a/x.2"); // below it: up to it
-        assert_eq!(pick_newest(&found[..1], b"/a/x.2"), b"/a/x.2"); // the only match: stay
+        let at = |p: &str| Here::new(Path::new(p));
+        assert_eq!(pick_newest(&found, &at("/a/x.2")), b"/b/x.1"); // here is the newest: the next one
+        assert_eq!(pick_newest(&found, &at("/a/x.2/sub")), b"/a/x.2"); // below it: up to it
+        assert_eq!(pick_newest(&found[..1], &at("/a/x.2")), b"/a/x.2"); // the only match: stay
+
+        // here through a symlink (proj -> code): the walk names it code/x.2, still here
+        let t = tmp("here");
+        std::fs::create_dir_all(t.join("code/x.2")).unwrap();
+        std::fs::create_dir_all(t.join("code/x.1")).unwrap();
+        std::os::unix::fs::symlink(t.join("code"), t.join("proj")).unwrap();
+        let g = |p: &str| (SystemTime::UNIX_EPOCH, t.join(p).as_os_str().as_bytes().to_vec());
+        let found = vec![g("code/x.2"), g("code/x.1")];
+        assert_eq!(pick_newest(&found, &Here::new(&t.join("proj/x.2"))), found[1].1);
+        assert!(!Here::new(&t.join("proj/x.2")).is(&found[1].1));
+        std::fs::remove_dir_all(&t).unwrap();
         let h = Path::new("/h/code27/site/src/app");
         assert_eq!(ancestor(h, b"site"), Some(PathBuf::from("/h/code27/site")));
         assert_eq!(ancestor(h, b"code*"), Some(PathBuf::from("/h/code27")));

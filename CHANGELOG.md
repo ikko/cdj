@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 – 2026-12-24
 
+- Where you are is recognised through a symlink: after `cd ~/proj/app.2` with `~/proj -> ~/code`, `cdj app` takes
+  the next newest instead of staying (the walk names the directory `~/code/app.2`), and `cdj -` no longer "goes" to
+  the same directory by its other path. Compared by `st_dev`/`st_ino`, not by the string.
 - README: the apt setup lines are one block per shell (bash, zsh, fish). The 0.2.0 lines failed when pasted into
   zsh: without `interactive_comments` (its default) a `#` starts a command, and an apostrophe in a comment left a
   quote open. `tests/e2e/apt.sh` pastes each block into its shell.

@@ -1,6 +1,6 @@
 [package]
 name = "cdj-scan"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.80"
 description = "Engine of the cdj shell function: parallel load-adaptive directory finder, cache and history (std only)"
