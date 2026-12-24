@@ -19,8 +19,12 @@ CI runner, not from a Mac on a USB stick: the release then holds only what was b
    `tests/test_cdj.sh`, `tests/test_install.sh`, `tests/test_fish.sh`, `tests/test_interactive.py`;
    `bash packaging/build-release.sh`, then `tests/e2e/run.sh`, `bash.sh`, `fish.sh`, `apt.sh`, `arch.sh` (qemu:
    `sudo apt install qemu-user-binfmt`). Set `VERSION` (and `scanner/Cargo.toml` `version`), add its section to
-   `CHANGELOG.md`, commit, push. CI must be green, its `macos` job included.
+   `CHANGELOG.md`, commit, push. CI must be green, its `macos` job included (a job GitHub could not give a runner,
+   "not acquired by Runner", ran nothing: `gh run rerun <id> --failed`; 2026-12-24 it took two retries).
 2. **Tag (here).** `git pull`, then `git tag vX.Y.Z && git push origin vX.Y.Z` (`release.yml` checks that the tag is
-   `v$(cat VERSION)`). Watch the run: `gh run watch`.
+   `v$(cat VERSION)`). Watch the run: `gh run watch`. A failed `apt` job (Pages deploy) is re-run only after its
+   `github-pages` artifacts are deleted: each attempt uploads one, and `deploy-pages` refuses a run with two
+   (`gh api repos/ikko/cdj/actions/runs/<id>/artifacts`, then `gh api -X DELETE repos/ikko/cdj/actions/artifacts/<aid>`;
+   the listing lags a few seconds). 0.2.1: the first deploy looked 1 s after the upload and did not see it yet.
 3. **After the release.** In a clean container: `curl -fsSL https://raw.githubusercontent.com/ikko/cdj/main/install.sh | bash`,
    then `cdj -u` on an existing install; `gh attestation verify cdj.tar.gz -R ikko/cdj`.
